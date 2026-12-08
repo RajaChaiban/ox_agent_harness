@@ -12,11 +12,13 @@ const tokens = (text: string) => Math.max(1, Math.ceil(text.length / 4));
 /** Label a reply by its wording. The order matters: several replies contain a question mark. */
 function labelFor(body: string): string {
   const b = body.toLowerCase();
-  if (b.includes("take me off") || b.includes("stop contacting")) return "unsubscribe";
-  if (b.includes("automatic reply") || b.includes("out of the office")) return "out_of_office";
-  if (b.includes("wrong person")) return "wrong_person";
-  if (b.includes("timing is wrong") || b.includes("try me again")) return "not_now";
-  if (b.includes("i would like to see") || b.includes("can we do a call")) return "interested";
+  const any = (...parts: string[]) => parts.some((p) => b.includes(p));
+  // The second phrase of each pair is the holdout world's wording.
+  if (any("take me off", "stop contacting", "do not write to us again")) return "unsubscribe";
+  if (any("automatic reply", "out of the office", "automated message")) return "out_of_office";
+  if (any("wrong person", "i only drive the truck")) return "wrong_person";
+  if (any("timing is wrong", "try me again", "circle back")) return "not_now";
+  if (any("i would like to see", "can we do a call", "send me a couple of times")) return "interested";
   return "question";
 }
 

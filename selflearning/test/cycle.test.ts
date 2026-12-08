@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ChatFn } from "../../ox-ts/src/llm";
@@ -25,6 +25,9 @@ const FIELDS: Record<keyof RunRow, string> = {
   solved: "boolean", reason: "string", hitLimit: "boolean", steps: "number", input: "number", output: "number",
   cached: "number", classifierInput: "number", classifierOutput: "number", ms: "number", apiMs: "number",
   model: "string", engine: "string", at: "string",
+  world: "string", repeat: "number", harnessVersion: "number",
+  judgeScore: "null", judgeInvented: "null", judgeVoice: "null", judgeRelevance: "null", judgeWouldSend: "null", judgeNote: "null",
+  judgeInput: "number", judgeOutput: "number",
 };
 
 describe("full cycle on the fake engine", async () => {
@@ -49,9 +52,11 @@ describe("full cycle on the fake engine", async () => {
       for (const [key, kind] of Object.entries(FIELDS)) {
         const value = (row as any)[key];
         if (kind === "label") expect(value === null || typeof value === "string").toBe(true);
+        // The plain cycle has no judge: its fields are there and empty.
+        else if (kind === "null") expect(value).toBeNull();
         else expect(typeof value).toBe(kind);
       }
-      expect(row).toMatchObject({ runId: "t-full", model: "fake-model", engine: "fake" });
+      expect(row).toMatchObject({ runId: "t-full", model: "fake-model", engine: "fake", world: "train", repeat: 1, harnessVersion: 0, judgeInput: 0, judgeOutput: 0 });
       expect(row.input).toBeGreaterThan(0);
       expect(row.steps).toBeGreaterThan(0);
       expect(Number.isNaN(Date.parse(row.at))).toBe(false);
@@ -181,6 +186,62 @@ describe("cycle edge cases", () => {
   });
 });
 
+describe("worlds, repeats and harness folders", () => {
+  test("--world holdout --repeats 2 writes 2 x 13 rows per arm, each repeat on a fresh world", async () => {
+    const out = join(root, "holdout");
+    const rows = await runCycle({ engine: "fake", model: "m", arms: ["A", "B"], out, chat: fakeChat, runId: "t-holdout", log: quiet, world: "holdout", repeats: 2 });
+    expect(rows.length).toBe(52);
+    for (const arm of ["A", "B"]) {
+      for (const repeat of [1, 2]) {
+        const mine = rows.filter((r) => r.arm === arm && r.repeat === repeat);
+        expect(mine.length).toBe(13);
+        expect(mine.every((r) => r.world === "holdout")).toBe(true);
+      }
+    }
+    // The script solves the holdout world too, so it is a fair world to be measured on.
+    expect(rows.filter((r) => !r.solved).map((r) => `${r.arm} ${r.itemId}: ${r.reason}`)).toEqual([]);
+
+    for (const name of ["world-A", "world-A-r2", "world-B", "world-B-r2"]) {
+      const world = readWorld(join(out, name));
+      expect(world.leads.some((l) => l.email === "paula.greer@stonebridge-animal.example")).toBe(true);
+      expect(world.drafts.length).toBe(5);
+      expect(world.outbox).toEqual([]);
+      expect(JSON.parse(readFileSync(join(out, `${name}.problems.json`), "utf8"))).toEqual([]);
+    }
+    expect(existsSync(join(out, "sessions", "B-new-1.jsonl"))).toBe(true);
+    expect(existsSync(join(out, "sessions", "B-new-1-r2.jsonl"))).toBe(true);
+    const summary = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
+    expect(summary.arms.B).toMatchObject({ items: 26, solved: 26 });
+    expect(summary.guardrails).toEqual({ A: [], B: [] });
+  });
+
+  test("a later run with fewer repeats leaves no old world behind", async () => {
+    const out = join(root, "holdout");
+    await runCycle({ engine: "fake", model: "m", arms: ["B"], out, chat: fakeChat, runId: "t", log: quiet });
+    expect(existsSync(join(out, "world-B-r2"))).toBe(false);
+    expect(existsSync(join(out, "world-B-r2.problems.json"))).toBe(false);
+    expect(existsSync(join(out, "world-A"))).toBe(false);
+    expect(readRows(out).every((r) => r.world === "train" && r.repeat === 1)).toBe(true);
+  });
+
+  test("--harness-dir replaces the hand-written harness of the same name, and the row records its version", async () => {
+    const dir = join(root, "learned");
+    mkdirSync(dir, { recursive: true });
+    const stock = JSON.parse(readFileSync(resolve(import.meta.dir, "../harnesses/first_touch.json"), "utf8"));
+    writeFileSync(join(dir, "first_touch.json"), JSON.stringify({ ...stock, version: 3, lessons: ["Name one thing from the research."] }));
+    const seen: string[] = [];
+    const chat: ChatFn = async (cfg, messages, tools, onText) => {
+      seen.push(String((messages[0] as any).content));
+      return fakeChat(cfg, messages, tools, onText);
+    };
+    const out = join(root, "with-dir");
+    const rows = await runCycle({ engine: "fake", model: "m", arms: ["B"], out, chat, runId: "t", log: quiet, harnessDir: dir });
+    expect(rows.filter((r) => r.type === "first_touch").every((r) => r.harnessVersion === 3)).toBe(true);
+    expect(rows.filter((r) => r.type !== "first_touch").every((r) => r.harnessVersion === 0)).toBe(true);
+    expect(seen.some((s) => s.includes("Lessons:\n1. Name one thing from the research."))).toBe(true);
+  });
+});
+
 describe("cycle command line", () => {
   test("parseCycleArgs reads the flags and has safe defaults", () => {
     expect(parseCycleArgs([])).toMatchObject({ engine: "fake", model: "haiku", arms: ["A", "B", "C"] });
@@ -191,6 +252,10 @@ describe("cycle command line", () => {
     expect(() => parseCycleArgs(["--arms", "A,D"])).toThrow("--arms");
     expect(() => parseCycleArgs(["--nope"])).toThrow("unknown option");
     expect(() => parseCycleArgs(["--out"])).toThrow("needs a value");
+    expect(parseCycleArgs(["--world", "holdout", "--repeats", "2", "--harness-dir", "x/y"])).toMatchObject({ world: "holdout", repeats: 2, harnessDir: "x/y" });
+    expect(parseCycleArgs([]).world).toBeUndefined();
+    expect(() => parseCycleArgs(["--world", "mars"])).toThrow("--world");
+    expect(() => parseCycleArgs(["--repeats", "0"])).toThrow("--repeats");
   });
 
   test("bun bench/cycle.ts --engine fake exits 0 and writes the three files", async () => {

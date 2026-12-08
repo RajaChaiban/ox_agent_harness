@@ -1,5 +1,5 @@
 // Turns a run folder (runs.jsonl and the problems files) into summary.json and a self-contained report.html.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunRow } from "./cycle";
 
@@ -110,6 +110,20 @@ function readRows(outDir: string): RunRow[] {
     .map((line) => JSON.parse(line));
 }
 
+/** The problems of every repeat of an arm, or null when no problems file was written. */
+function readProblems(outDir: string, arm: Arm): string[] | null {
+  const files = readdirSync(outDir)
+    .map((name) => ({ name, match: name.match(new RegExp(`^world-${arm}(?:-r(\\d+))?\\.problems\\.json$`)) }))
+    .filter((f) => f.match)
+    .sort((a, b) => Number(a.match![1] ?? 1) - Number(b.match![1] ?? 1));
+  if (!files.length) return null;
+  return files.flatMap((f) => {
+    const repeat = f.match![1];
+    const problems = JSON.parse(readFileSync(join(outDir, f.name), "utf8")) as string[];
+    return problems.map((p) => (repeat ? `repeat ${repeat}: ${p}` : p));
+  });
+}
+
 const list = (parts: string[]) =>
   parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 
@@ -131,8 +145,7 @@ export function summarize(outDir: string): Summary {
       const ofType = mine.filter((r) => r.type === type);
       if (ofType.length) byType[arm]![type] = stats(ofType);
     }
-    const problems = join(outDir, `world-${arm}.problems.json`);
-    guardrails[arm] = existsSync(problems) ? (JSON.parse(readFileSync(problems, "utf8")) as string[]) : null;
+    guardrails[arm] = readProblems(outDir, arm);
   }
 
   // Arm C is the only one that classifies. The harness it used shows what the classifier said.
@@ -167,7 +180,7 @@ export function summarize(outDir: string): Summary {
       type: r.type,
       reason: r.reason,
       hitLimit: r.hitLimit,
-      session: `sessions/${r.arm}-${r.itemId}.jsonl`,
+      session: `sessions/${r.arm}-${r.itemId}${(r.repeat ?? 1) > 1 ? `-r${r.repeat}` : ""}.jsonl`,
     }));
 
   const per = (arm: Arm) => arms[arm]!;
