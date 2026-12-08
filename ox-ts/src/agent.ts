@@ -1,9 +1,10 @@
 // The agent loop. A step is one model request plus the tools it asks for.
 // A turn is as many steps as it takes until the model answers without calling a tool.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { oxDir, type Config } from "./config";
 import type { EventLog } from "./events";
+import { GENERAL_HARNESS, harnessPrompt } from "./harness";
 import { addUsage, chat, zeroUsage, type ToolCall, type Usage } from "./llm";
 import { needsApproval } from "./perm";
 import { TOOL_SPECS, riskOf, runTool, type ToolResult } from "./tools";
@@ -14,21 +15,9 @@ const OFFLOAD_CHARS = 12_000;
 const HEAD_CHARS = 4_000;
 const TAIL_CHARS = 2_000;
 
-const BASE_PROMPT = [
-  "You are ox, a coding agent working in the user's project through tools.",
-  "Be brief. Read before you edit. Prefer edit_file for small changes.",
-  "Ask for several tool calls in one reply whenever they do not depend on each other; each extra round-trip costs time and money.",
-  "After changing code, run the project's checks when a shell command for them is obvious.",
-  "If a tool call is denied, do not retry it; say what you needed and why.",
-  "Finish with a short plain summary of what you did or found.",
-].join(" ");
-
-/** Built once per session and never changed, so the provider can cache it. No dates or counters. */
+/** The prompt ox uses when no harness is given. Kept for callers that only know the folder. */
 export function systemPrompt(cwd: string): string {
-  let prompt = `${BASE_PROMPT}\nWorkspace: ${cwd}\nOperating system: ${process.platform}`;
-  const rules = join(cwd, "AGENTS.md");
-  if (existsSync(rules)) prompt += `\n\nProject instructions from AGENTS.md:\n${readFileSync(rules, "utf8")}`;
-  return prompt;
+  return harnessPrompt(GENERAL_HARNESS, cwd);
 }
 
 export interface TurnResult {
