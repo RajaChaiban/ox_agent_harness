@@ -81,7 +81,9 @@ export function parseReply(text: string): { text: string; calls: ToolCall[] } | 
     const args = c.arguments ?? {};
     calls.push({ id: `call_${i}`, name: c.name, arguments: typeof args === "string" ? args : JSON.stringify(args) });
   }
-  return { text: typeof value.text === "string" ? value.text : "", calls };
+  // A caller that asked for JSON as its final answer may get it as an object here; keep it as text.
+  const answer = typeof value.text === "string" ? value.text : value.text && typeof value.text === "object" ? JSON.stringify(value.text) : "";
+  return { text: answer, calls };
 }
 
 /** Claude reports new, newly cached and cache-read input separately; ox counts all three as input. */

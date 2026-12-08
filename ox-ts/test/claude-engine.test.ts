@@ -82,6 +82,11 @@ describe("claude engine helpers", () => {
     });
   });
 
+  test("parseReply keeps a final answer the model gave as an object instead of a string", () => {
+    expect(parseReply('{"text":{"score":4,"note":"fine"},"calls":[]}')).toEqual({ text: '{"score":4,"note":"fine"}', calls: [] });
+    expect(parseReply('{"text":null,"calls":[]}')).toEqual({ text: "", calls: [] });
+  });
+
   test("parseReply gives null for anything else", () => {
     expect(parseReply("I think the answer is 4.")).toBeNull();
     expect(parseReply("{not json}")).toBeNull();
