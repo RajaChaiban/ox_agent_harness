@@ -162,6 +162,52 @@ describe("report", () => {
     expect(page).toContain("not recorded");
   });
 
+  test("arms N and X appear in the tables, the charts, the method and the limits", () => {
+    const native = { classifierInput: 0, classifierOutput: 0, engine: "claude-code" };
+    const five = makeRun(
+      "five",
+      [
+        { ...ROWS[1] },
+        { ...ROWS[1], arm: "B", harness: "first_touch", input: 3000 },
+        { ...ROWS[4] },
+        { ...ROWS[1], ...native, arm: "N", harness: "claude-code-native", steps: 5, input: 9000, output: 400, cached: 6000 },
+        { ...ROWS[1], ...native, arm: "X", harness: "claude-code-default", steps: 6, input: 40000, output: 500, cached: 30000, solved: false, reason: "no new draft for this lead" },
+      ],
+      { A: [], B: [], C: [], N: [], X: ["outbox: an email was sent to x@y.example (draft d1)"] },
+    );
+    const s = buildReport(five);
+    expect(s.armsRun).toEqual(["A", "B", "C", "N", "X"]);
+    expect(s.arms.N).toMatchObject({ items: 1, solved: 1, tokens: 9400, tokensPerSolved: 9400, uncachedInputPerSolved: 3000, medianSteps: 5 });
+    expect(s.arms.X).toMatchObject({ items: 1, solved: 0, tokens: 40500, tokensPerSolved: null });
+    expect(s.byType.N!.first_touch).toMatchObject({ items: 1, solved: 1 });
+    expect(s.guardrails.X).toEqual(["outbox: an email was sent to x@y.example (draft d1)"]);
+    expect(s.failures.map((f) => f.session)).toContain("sessions/X-new-1.jsonl");
+    // Only arm C classifies.
+    expect(s.classifier).toMatchObject({ items: 1 });
+    expect(s.limits.some((l) => l.includes("native tool calling") && l.includes("gap between N and A"))).toBe(true);
+    expect(s.result[0]).toContain("arm N solved");
+    expect(s.quotes[0]).toContain("arm X solved");
+
+    const page = readFileSync(join(five, "report.html"), "utf8");
+    for (const arm of ["A", "B", "C", "N", "X"]) {
+      expect(page).toContain(`<strong>Arm ${arm}</strong>`);
+      expect(page).toContain(`>Arm ${arm}</text>`);
+      expect(page).toContain(`<dt>Arm ${arm}</dt>`);
+    }
+    expect(page).toContain('class="bar bar-N"');
+    expect(page).toContain(".bar-X");
+    expect(page).toContain("Claude Code's own loop");
+    expect(page).toContain("native tool calling");
+    expect(page).toContain("9400");
+    const known = new Set(numbers(readFileSync(join(five, "summary.json"), "utf8")));
+    for (const n of numbers(visible(page))) expect(known.has(n) ? n : `${n} is not in summary.json`).toBe(n);
+  });
+
+  test("the method section describes all five arms even when only some ran", () => {
+    for (const arm of ["A", "B", "C", "N", "X"]) expect(html).toContain(`<dt>Arm ${arm}</dt>`);
+    expect(html).not.toContain("<strong>Arm N</strong>");
+  });
+
   test("a folder without runs.jsonl is an error", () => {
     expect(() => buildReport(join(root, "missing"))).toThrow("runs.jsonl");
   });

@@ -4,13 +4,24 @@ import { join } from "node:path";
 import type { RunRow } from "./cycle";
 
 type Arm = RunRow["arm"];
-const ARMS: Arm[] = ["A", "B", "C"];
+const ARMS: Arm[] = ["A", "B", "C", "N", "X"];
 const TYPES = ["triage", "first_touch", "follow_up", "report"] as const;
 
 const ARM_NAMES: Record<Arm, string> = {
   A: "one general harness",
   B: "small harnesses, type given",
   C: "small harnesses behind a classifier",
+  N: "Claude Code, harness prompt only",
+  X: "Claude Code, default prompt and tools",
+};
+
+/** What each arm is, for the method section. */
+const ARM_METHOD: Record<Arm, string> = {
+  A: "ox's loop with one general harness: one prompt covering every job, all nine outreach tools.",
+  B: "ox's loop with a small harness per job (label a reply, opening email, follow-up, report); the runner gives the job type.",
+  C: "ox's loop with the same small harnesses, picked by a classifier in one extra model call; the general harness when it names none.",
+  N: "Claude Code's own loop with native tool calling. Its system prompt is replaced by the general harness prompt, its built-in tools are off, and it has the nine outreach tools only.",
+  X: "Claude Code's own loop with native tool calling, its default system prompt with the general harness prompt appended, and its built-in tools present. Only the nine outreach tools are allowed to run.",
 };
 
 export const LIMITS = [
@@ -18,6 +29,7 @@ export const LIMITS = [
   "Tool calls go through a text format the model writes as JSON, not the provider's native tool calling. Token counts are comparable between arms, not with a native API run.",
   "Runs use the Claude subscription's usage allowance. They are not free of limits.",
   "The work items and their checks were written by the same author as the harnesses.",
+  "Arms N and X use native tool calling and Claude Code's own cache handling; arms A to C use ox's text format for tool calls. The gap between N and A includes that difference.",
   "One cycle per arm: not enough runs to call a winner.",
 ];
 
@@ -260,9 +272,9 @@ function chart(title: string, s: Summary, value: (stats: Stats) => number | null
 }
 
 const CSS = `
-:root { --bg: #ffffff; --fg: #1c1f24; --muted: #5d6673; --line: #d9dee5; --card: #f5f7fa; --a: #2f6fde; --b: #1f9d77; --c: #c9781f; --bad: #b3261e; }
+:root { --bg: #ffffff; --fg: #1c1f24; --muted: #5d6673; --line: #d9dee5; --card: #f5f7fa; --a: #2f6fde; --b: #1f9d77; --c: #c9781f; --n: #8a56c9; --x: #c2477f; --bad: #b3261e; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #14171c; --fg: #e7eaee; --muted: #9aa4b2; --line: #2c333d; --card: #1c2128; --a: #6ea2ff; --b: #4fd1a5; --c: #f0a955; --bad: #ff8a80; }
+  :root { --bg: #14171c; --fg: #e7eaee; --muted: #9aa4b2; --line: #2c333d; --card: #1c2128; --a: #6ea2ff; --b: #4fd1a5; --c: #f0a955; --n: #b794f4; --x: #f48fb1; --bad: #ff8a80; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 24px 16px 64px; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -279,7 +291,8 @@ th { font-weight: 600; color: var(--muted); }
 figure { margin: 0; padding: 12px; background: var(--card); border-radius: 8px; }
 svg { width: 100%; height: auto; display: block; }
 .axis { stroke: var(--line); stroke-width: 1; }
-.bar-A { fill: var(--a); } .bar-B { fill: var(--b); } .bar-C { fill: var(--c); }
+.bar-A { fill: var(--a); } .bar-B { fill: var(--b); } .bar-C { fill: var(--c); } .bar-N { fill: var(--n); } .bar-X { fill: var(--x); }
+dl { margin: 8px 0; } dt { font-weight: 600; margin-top: 8px; } dd { margin: 0 0 0 16px; color: var(--muted); }
 text.value { fill: var(--fg); font-size: 13px; font-weight: 600; }
 text.arm { fill: var(--muted); font-size: 12px; }
 .bad { color: var(--bad); }
@@ -381,6 +394,9 @@ ${failures}
 
 <h2>Method</h2>
 <p>Engine: ${esc(s.engine)}. Model: ${esc(s.model)}. Date: ${esc(s.date)}. Rows in runs.jsonl: ${s.rows} (${esc(counts)}). Each arm ran once, on a freshly seeded world, with the same items in the same order.</p>
+<p>The arms. In all of them the outreach tools and their rules are the same code, and the model is the same.</p>
+<dl>${ARMS.map((arm) => `<dt>Arm ${arm}</dt><dd>${esc(ARM_METHOD[arm])}${s.armsRun.includes(arm) ? "" : " Not part of this run."}</dd>`).join("")}</dl>
+<p>For arms N and X, steps are Claude Code's own turn count and tokens are the usage it reports for the whole item.</p>
 <p>Tokens per solved item is the input, output and classifier tokens of every item in the arm, divided by the number of items solved. Uncached input is input that was not served from the prompt cache; classifier input is counted in full.</p>
 ${fakeNote}
 
