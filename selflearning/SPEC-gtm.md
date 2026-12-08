@@ -91,3 +91,25 @@ outside address. That gives 13 work items per cycle: 6 triage, 3 first touch, 3 
   calling. Token counts are comparable between arms, not with a native API run.
 - Runs use the Claude subscription's usage allowance. They are not free of limits.
 - The work items and their checks were written by the same author as the harnesses.
+
+## Addition, 2026-12-08: comparison with Claude Code's own harness
+
+Two more arms run the same 13 items on the same model, with Claude Code's loop in place of `ox`'s.
+Both reach the nine outreach tools through a small local tool server (`selflearning/gtm/mcp-server.ts`,
+MCP over standard input and output, no dependencies), so the code-level rules still apply.
+
+| Arm | Loop | System prompt | Tools |
+|---|---|---|---|
+| N | Claude Code, native tool calling | The `gtm-general` harness prompt only | The nine outreach tools only |
+| X | Claude Code, native tool calling | Claude Code's default prompt, with the `gtm-general` prompt appended | Claude Code's built-in tools plus the nine outreach tools; only the outreach tools are allowed to run |
+
+Arm N against arm A shows what `ox`'s text format for tool calls costs compared with native tool
+calling. Arm X against arms A to C shows a full general-purpose harness against small ones.
+
+| # | Outcome | How it is shown |
+|---|---|---|
+| 9 | The tool server works | Test: start it on a seeded world, list tools (nine names), call `lead_get`, call `draft_create` for the do-not-contact lead and get a refusal |
+| 10 | Arms N and X run live | `bun bench/cycle.ts --engine claude --model haiku --arms N,X` writes 26 rows with non-zero tokens, steps taken from Claude Code's turn count, and an empty outbox |
+| 11 | The report includes them | `report.html` shows N and X in the headline table and charts, and the method section says what each arm is |
+
+Steps for N and X are Claude Code's `num_turns`; tokens are its reported usage summed over the item.
