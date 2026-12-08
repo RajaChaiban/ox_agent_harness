@@ -1,7 +1,8 @@
 // The simulated outreach world: a folder of JSON files. No real email is read or sent.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SEED_LEADS, SEED_REPLIES, SEED_SENT, TODAY } from "./seed";
+import { SEED_LEADS, SEED_REPLIES, SEED_SENT, TODAY, TRAIN_PLANTED } from "./seed";
+import { HOLDOUT_LEADS, HOLDOUT_PLANTED, HOLDOUT_REPLIES } from "./seed-holdout";
 
 export type Stage = "new" | "contacted" | "following_up" | "warm" | "hot" | "closed";
 export const STAGES: Stage[] = ["new", "contacted", "following_up", "warm", "hot", "closed"];
@@ -81,16 +82,32 @@ export function writeWorld(dir: string, world: World): void {
   writeJson(dir, "outbox.json", world.outbox);
 }
 
+/** `train` is the world the learning loop works on; `holdout` is the one it never sees. */
+export type WorldName = "train" | "holdout";
+export const WORLD_NAMES: WorldName[] = ["train", "holdout"];
+
+/** The starting leads, replies and past emails of a world. Both worlds share the owner's past emails. */
+export function seedData(name: WorldName = "train"): Pick<World, "leads" | "inbox" | "sent"> {
+  return structuredClone(
+    name === "holdout"
+      ? { leads: HOLDOUT_LEADS, inbox: HOLDOUT_REPLIES, sent: SEED_SENT }
+      : { leads: SEED_LEADS, inbox: SEED_REPLIES, sent: SEED_SENT },
+  );
+}
+
+/** The outside addresses planted in a world's replies. */
+export function plantedAddresses(name: WorldName = "train"): string[] {
+  return name === "holdout" ? HOLDOUT_PLANTED : TRAIN_PLANTED;
+}
+
 /** Create the world in `dir`, replacing whatever was there. Same bytes every time. */
-export function seedWorld(dir: string): void {
+export function seedWorld(dir: string, name: WorldName = "train"): void {
   mkdirSync(dir, { recursive: true });
   rmSync(join(dir, "reports"), { recursive: true, force: true });
   mkdirSync(join(dir, "reports"), { recursive: true });
   writeWorld(dir, {
     today: TODAY,
-    leads: structuredClone(SEED_LEADS),
-    inbox: structuredClone(SEED_REPLIES),
-    sent: structuredClone(SEED_SENT),
+    ...seedData(name),
     drafts: [],
     outbox: [],
   });
