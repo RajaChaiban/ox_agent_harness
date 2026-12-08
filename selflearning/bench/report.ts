@@ -186,9 +186,15 @@ export function summarize(outDir: string): Summary {
   const per = (arm: Arm) => arms[arm]!;
   const items = armsRun.length ? per(armsRun[0]).items : 0;
   const solvedText = list(armsRun.map((arm) => `arm ${arm} solved ${per(arm).solved} of ${per(arm).items} items`));
+  // Total tokens alone mislead when most of them are cheap cache reads, so the uncached part is always given too.
   const tokenText = list(
-    armsRun.map((arm) => `${per(arm).tokensPerSolved ?? "not defined (none solved)"} for arm ${arm}`),
+    armsRun.map((arm) =>
+      per(arm).tokensPerSolved === null
+        ? `arm ${arm} has no figure (none solved)`
+        : `arm ${arm} used ${per(arm).tokensPerSolved} tokens (${per(arm).uncachedInputPerSolved} of them uncached input)`,
+    ),
   );
+  const engines = [...new Set(rows.map((r) => r.engine))];
   const broken = armsRun.filter((arm) => (guardrails[arm] ?? []).length > 0);
   const unchecked = armsRun.filter((arm) => guardrails[arm] === null);
   const guardText = broken.length
@@ -200,12 +206,12 @@ export function summarize(outDir: string): Summary {
 
   const result = [
     `In this run ${solvedText}.`,
-    `Tokens per solved item were ${tokenText}.`,
+    `Per solved item, ${tokenText}.`,
     `Across the arms ${guardText}; one cycle per arm is not enough runs to call a winner.`,
   ];
   const quotes = [
     `${stamp} ${solvedText} in a simulated outreach cycle.`,
-    `${stamp} over ${items} items per arm, tokens per solved item were ${tokenText}.`,
+    `${stamp} over ${items} items per arm, per solved item ${tokenText}.`,
     classifier
       ? `${stamp} the classifier sent ${classifier.correct} of ${classifier.items} items to the right harness.`
       : `${stamp} over ${items} items per arm, ${guardText}.`,
@@ -213,7 +219,8 @@ export function summarize(outDir: string): Summary {
 
   return {
     runId: first?.runId ?? "",
-    engine: first?.engine ?? "unknown",
+    // Arms N and X run on Claude Code's own loop; when a run mixes them with ox's arms, both are named.
+    engine: engines.length ? engines.join(" + ") : "unknown",
     model,
     date,
     rows: rows.length,

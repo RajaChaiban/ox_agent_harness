@@ -208,6 +208,37 @@ describe("report", () => {
     expect(html).not.toContain("<strong>Arm N</strong>");
   });
 
+  test("quoted sentences give uncached input next to total tokens, and the header names both engines", () => {
+    // Arm X is mostly cache reads: 40500 tokens per solved item, of which only 2000 are uncached input.
+    const mixed = makeRun(
+      "mixed",
+      [
+        { ...ROWS[1] },
+        { ...ROWS[1], arm: "X", harness: "claude-code-default", engine: "claude-code", input: 40000, output: 500, cached: 38000 },
+      ],
+      { A: [], X: [] },
+    );
+    const s = buildReport(mixed);
+    expect(s.arms.X).toMatchObject({ tokensPerSolved: 40500, uncachedInputPerSolved: 2000 });
+    const forX = (sentence: string) => sentence.slice(sentence.indexOf("arm X"));
+    expect(forX(s.quotes[1])).toContain("40500");
+    expect(forX(s.quotes[1])).toContain("2000");
+    expect(s.quotes[1]).toContain("uncached input");
+    expect(forX(s.result[1])).toContain("2000");
+    // Arm A's own figures are there too: 5300 in all, 2000 uncached.
+    expect(s.quotes[1]).toContain("5300");
+
+    expect(s.engine).toBe("claude + claude-code");
+    const page = readFileSync(join(mixed, "report.html"), "utf8");
+    expect(page).toContain("engine claude + claude-code");
+    expect(page).toContain("Engine: claude + claude-code.");
+  });
+
+  test("an arm that solved nothing is quoted as such, not as a number", () => {
+    const none = makeRun("none-quoted", [{ ...ROWS[2] }], { A: [] });
+    expect(buildReport(none).quotes[1]).toContain("none solved");
+  });
+
   test("a folder without runs.jsonl is an error", () => {
     expect(() => buildReport(join(root, "missing"))).toThrow("runs.jsonl");
   });
