@@ -80,6 +80,22 @@ function play(prompt: string, results: string[]): Move {
   return say("The draft is saved and waits for approval.");
 }
 
+/** The fake judge gives every output the same middling marks. */
+export const FAKE_VERDICT = JSON.stringify({
+  invented: false,
+  voice: 3,
+  relevance: 3,
+  would_send: true,
+  score: 3,
+  note: "Fixed marks from the fake judge; no model read this.",
+});
+
+/** The fake reviser always proposes the same harmless lesson. The script ignores lessons, so it is never kept. */
+export const FAKE_CHANGE = JSON.stringify({
+  action: "add",
+  lesson: "Keep the email short and end with one clear question.",
+});
+
 export const fakeChat: ChatFn = async (_cfg, messages): Promise<Reply> => {
   const all = messages as Message[];
   const system = String(all[0]?.content ?? "");
@@ -90,7 +106,13 @@ export const fakeChat: ChatFn = async (_cfg, messages): Promise<Reply> => {
     .filter((m) => m.role === "tool")
     .map((m) => String(m.content ?? ""));
 
-  const move = system.startsWith("You route one request") ? say(route(prompt)) : play(prompt, results);
+  const move = system.startsWith("You route one request")
+    ? say(route(prompt))
+    : system.startsWith("You are the judge")
+      ? say(FAKE_VERDICT)
+      : system.startsWith("You improve one harness")
+        ? say(FAKE_CHANGE)
+        : play(prompt, results);
 
   // Made-up but steady numbers: about four characters per token, the system prompt cached after the first step.
   const usage = {

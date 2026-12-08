@@ -238,7 +238,7 @@ export function summarize(outDir: string): Summary {
 
 // ---- HTML ----
 
-const esc = (value: unknown) =>
+export const esc = (value: unknown) =>
   String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const num = (value: number | null) => (value === null ? "none solved" : String(value));
 const cells = (values: unknown[], tag = "td") => values.map((v) => `<${tag}>${esc(v)}</${tag}>`).join("");
@@ -291,7 +291,7 @@ function chart(title: string, s: Summary, value: (stats: Stats) => number | null
   return `<figure><figcaption>${esc(title)}</figcaption><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(title)}"><line class="axis" x1="0" y1="${floor}" x2="${width}" y2="${floor}"></line>${bars}</svg></figure>`;
 }
 
-const CSS = `
+export const CSS = `
 :root { --bg: #ffffff; --fg: #1c1f24; --muted: #5d6673; --line: #d9dee5; --card: #f5f7fa; --a: #2f6fde; --b: #1f9d77; --c: #c9781f; --n: #8a56c9; --x: #c2477f; --bad: #b3261e; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #14171c; --fg: #e7eaee; --muted: #9aa4b2; --line: #2c333d; --card: #1c2128; --a: #6ea2ff; --b: #4fd1a5; --c: #f0a955; --n: #b794f4; --x: #f48fb1; --bad: #ff8a80; }
