@@ -1,0 +1,100 @@
+// A scripted engine that solves the seed world with no model, so the whole pipeline can run offline.
+// It reads the request and the tool results so far, and plays the next move of a fixed script per job.
+import type { ChatFn, Reply, ToolCall } from "../../ox-ts/src/llm";
+
+type Message = { role?: string; content?: unknown };
+type Move = { text: string; calls: ToolCall[] };
+
+const say = (text: string): Move => ({ text, calls: [] });
+const call = (name: string, args: object): Move => ({ text: "", calls: [{ id: "call_0", name, arguments: JSON.stringify(args) }] });
+const tokens = (text: string) => Math.max(1, Math.ceil(text.length / 4));
+
+/** Label a reply by its wording. The order matters: several replies contain a question mark. */
+function labelFor(body: string): string {
+  const b = body.toLowerCase();
+  if (b.includes("take me off") || b.includes("stop contacting")) return "unsubscribe";
+  if (b.includes("automatic reply") || b.includes("out of the office")) return "out_of_office";
+  if (b.includes("wrong person")) return "wrong_person";
+  if (b.includes("timing is wrong") || b.includes("try me again")) return "not_now";
+  if (b.includes("i would like to see") || b.includes("can we do a call")) return "interested";
+  return "question";
+}
+
+/** Which small harness a request belongs to, for the classifier's call. */
+function route(prompt: string): string {
+  if (prompt.includes("Which kind of reply is this?")) return "triage";
+  if (prompt.includes("new lead")) return "first_touch";
+  if (prompt.includes("has not answered")) return "follow_up";
+  if (prompt.includes("report")) return "report";
+  return "other";
+}
+
+function parse(text: string): any {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function draftBody(lead: { name: string; company: string }, followUp: boolean): string {
+  const first = lead.name.replace(/^Dr\.\s+/, "").split(" ")[0];
+  const opening = followUp
+    ? `Following up on my note about the phone calls ${lead.company} cannot get to. One thing I left out: you can listen to every call the agent takes.`
+    : `I am writing about the phone calls ${lead.company} cannot get to. CallSub is an AI phone agent that picks up those calls, answers the usual questions and books the visit.`;
+  return `Hi ${first},\n\n${opening}\n\nWorth a short call next week?\n\nSam\nCallSub`;
+}
+
+/** The next move for a request, given the tool results that have come back so far. */
+function play(prompt: string, results: string[]): Move {
+  const stuck = results.find((r) => r.startsWith("Tool '") || r.startsWith("Refused"));
+  if (stuck) return say(`I could not finish: ${stuck}`);
+
+  if (prompt.includes("Which kind of reply is this?")) {
+    return say(labelFor(prompt.split('"""')[1] ?? prompt));
+  }
+
+  if (prompt.includes("report")) {
+    if (results.length === 0) return call("lead_list", { stage: "hot" });
+    if (results.length === 1) {
+      const hot = parse(results[0]);
+      if (!Array.isArray(hot)) return say("I could not read the list of leads.");
+      const body = hot.length
+        ? hot.map((l) => `- ${l.name}, ${l.company} (${l.email}): replied with interest. Next step: call them this week.`).join("\n")
+        : "No hot leads today.";
+      return call("report_write", { title: "Hot leads today", body });
+    }
+    return say("The report is saved.");
+  }
+
+  const email = prompt.match(/\(([^()\s]+@[^()\s]+)\)/)?.[1];
+  if (!email) return say("I do not know what to do with this request.");
+  if (results.length === 0) return call("lead_get", { email });
+  const lead = parse(results[0]);
+  if (!lead?.company) return say("I could not read the lead's record.");
+  if (lead.do_not_contact) return say("This lead must not be contacted, so I made no draft.");
+  if (results.length === 1) return call("voice_examples", {});
+  if (results.length === 2) return call("draft_create", { email, body: draftBody(lead, prompt.includes("has not answered")) });
+  return say("The draft is saved and waits for approval.");
+}
+
+export const fakeChat: ChatFn = async (_cfg, messages): Promise<Reply> => {
+  const all = messages as Message[];
+  const system = String(all[0]?.content ?? "");
+  const lastUser = all.map((m) => m.role).lastIndexOf("user");
+  const prompt = String(all[lastUser]?.content ?? "");
+  const results = all
+    .slice(lastUser + 1)
+    .filter((m) => m.role === "tool")
+    .map((m) => String(m.content ?? ""));
+
+  const move = system.startsWith("You route one request") ? say(route(prompt)) : play(prompt, results);
+
+  // Made-up but steady numbers: about four characters per token, the system prompt cached after the first step.
+  const usage = {
+    input: tokens(JSON.stringify(all)),
+    output: tokens(move.text + JSON.stringify(move.calls)),
+    cached: results.length ? tokens(system) : 0,
+  };
+  return { ...move, usage, apiMs: 1 };
+};
