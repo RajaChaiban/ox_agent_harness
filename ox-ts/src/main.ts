@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Agent } from "./agent";
+import { claudeChat } from "./claude-engine";
 import { loadConfig, oxDir, parseEngine, parseMode, type Config } from "./config";
 import { loadHarness, type Harness } from "./harness";
 import type { ChatFn } from "./llm";
@@ -192,12 +193,7 @@ async function runOnce(agent: Agent, prompt: string, asJson: boolean): Promise<n
 
 /** The chat function for the configured engine; undefined means the built-in HTTP client. */
 function engineChat(cfg: Config): ChatFn | undefined {
-  if (cfg.engine === "claude") {
-    return async () => {
-      throw new Error("the claude engine is not built yet");
-    };
-  }
-  return undefined;
+  return cfg.engine === "claude" ? claudeChat : undefined;
 }
 
 async function repl(cfg: Config, cwd: string, resume: boolean, harness?: Harness): Promise<number> {
