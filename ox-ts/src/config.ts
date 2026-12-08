@@ -6,6 +6,10 @@ import { join } from "node:path";
 export type Mode = "ask" | "auto" | "full-access";
 export const MODES: Mode[] = ["ask", "auto", "full-access"];
 
+/** How the model is reached: an OpenAI-compatible endpoint, or the `claude` command. */
+export type Engine = "http" | "claude";
+export const ENGINES: Engine[] = ["http", "claude"];
+
 export const DEFAULT_BASE_URL = "https://ai-gateway.vercel.sh/v1";
 export const DEFAULT_MODEL = "deepseek/deepseek-v4-flash";
 
@@ -16,6 +20,8 @@ export interface Config {
   /** Where the key came from. The key itself is never printed. */
   keySource: string;
   mode: Mode;
+  /** Absent means "http". */
+  engine?: Engine;
 }
 
 export function oxDir(env: Record<string, string | undefined> = process.env): string {
@@ -24,6 +30,10 @@ export function oxDir(env: Record<string, string | undefined> = process.env): st
 
 export function parseMode(value: string | undefined): Mode | undefined {
   return MODES.find((m) => m === value);
+}
+
+export function parseEngine(value: string | undefined): Engine | undefined {
+  return ENGINES.find((e) => e === value);
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -57,5 +67,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     apiKey,
     keySource,
     mode: parseMode(fromEnv("OX_MODE") ?? fromFile("mode")) ?? "auto",
+    engine: parseEngine(fromEnv("OX_ENGINE") ?? fromFile("engine")) ?? "http",
   };
 }

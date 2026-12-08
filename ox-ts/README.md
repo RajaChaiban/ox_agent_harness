@@ -37,7 +37,18 @@ ox ask --json "list stale docs"
 ox learn "how HTTP works"     writes lessons/how-http-works.html
 ox stats                 steps, tokens, cache hit rate and time for the last session
 ox status
+ox ask --harness triage.json "..."     use a harness file: prompt, tools and step limit
+ox ask --engine claude --model haiku "..."   use the claude command as the model
 ```
+
+A harness file is JSON with `name`, `version`, `description`, `prompt`, `tools`,
+`maxSteps` and `lessons`. Tools it does not list are hidden from the model and refused
+if called. When the step limit is reached, `ask --json` reports `hit_limit: true` and
+exits 1.
+
+`--engine` (or `OX_ENGINE`, or `engine` in the settings file) picks how the model is
+reached: `http` (the default) for any OpenAI-compatible endpoint, or `claude` to run
+the `claude` command once per step with its own tools switched off. `ox` stays the loop.
 
 Put how you like to learn in `C:\Users\rajac\.ox\learner.md`; `ox learn` adds it to
 every lesson request.

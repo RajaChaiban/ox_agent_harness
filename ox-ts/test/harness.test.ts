@@ -1,12 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Agent } from "../src/agent";
-import type { Config } from "../src/config";
+import { loadConfig, type Config } from "../src/config";
 import { EventLog, readEvents } from "../src/events";
 import type { ChatFn, Reply } from "../src/llm";
 import { GENERAL_HARNESS, harnessPrompt, loadHarness, type Harness } from "../src/harness";
+import { parseArgs } from "../src/main";
 import { TOOL_SPECS, type ExtraTool } from "../src/tools";
 
 const root = mkdtempSync(join(tmpdir(), "ox-harness-"));
@@ -194,5 +195,79 @@ describe("agent with a harness", () => {
     const result = await agent.runTurn("time it");
     expect(result.apiMs).toBe(200);
     expect(result.steps).toBe(3);
+  });
+});
+
+// ---- Command-line flags ----
+
+describe("harness and engine flags", () => {
+  const run = async (args: string[], env: Record<string, string> = {}) => {
+    const proc = Bun.spawn(["bun", resolve(import.meta.dir, "../src/main.ts"), ...args], {
+      cwd: workspace,
+      env: { ...process.env, OX_BASE_URL: "http://127.0.0.1:9/v1", OX_MODEL: "mock", OX_API_KEY: "secret", OX_ENGINE: "", ...env },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    return { stdout, stderr, code };
+  };
+
+  test("parseArgs reads --harness and --engine", () => {
+    expect(parseArgs(["ask", "--harness", "h.json", "--engine", "claude", "hi"])).toMatchObject({
+      command: "ask",
+      harness: "h.json",
+      engine: "claude",
+      prompt: "hi",
+    });
+    expect(() => parseArgs(["ask", "--engine"])).toThrow("needs a value");
+  });
+
+  test("the engine comes from OX_ENGINE or settings and defaults to http", () => {
+    const home = join(root, "empty-home");
+    expect(loadConfig({ OX_HOME: home, OX_ENGINE: "claude" }).engine).toBe("claude");
+    expect(loadConfig({ OX_HOME: home }).engine).toBe("http");
+    const withFile = join(root, "file-home");
+    mkdirSync(withFile, { recursive: true });
+    writeFileSync(join(withFile, "settings.json"), JSON.stringify({ engine: "claude" }));
+    expect(loadConfig({ OX_HOME: withFile }).engine).toBe("claude");
+    expect(loadConfig({ OX_HOME: withFile, OX_ENGINE: "http" }).engine).toBe("http");
+  });
+
+  test("an unknown engine or an unreadable harness exits 2", async () => {
+    const engine = await run(["ask", "--engine", "telepathy", "hi"]);
+    expect(engine.code).toBe(2);
+    expect(engine.stderr).toContain("--engine must be http or claude");
+    const harness = await run(["ask", "--harness", join(root, "nope.json"), "hi"]);
+    expect(harness.code).toBe(2);
+    expect(harness.stderr).toContain("nope.json");
+  });
+
+  test("ask --json reports hit_limit and api_ms, and uses the harness file", async () => {
+    const bodies: any[] = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        bodies.push(await req.json());
+        const chunks = [
+          { choices: [{ delta: { tool_calls: [{ index: 0, id: "call_0", function: { name: "list_files", arguments: "{}" } }] } }] },
+          { choices: [], usage: { prompt_tokens: 10, completion_tokens: 2 } },
+        ];
+        return new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n", {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      },
+    });
+    try {
+      const file = harnessFile("two-steps", { ...sample, tools: ["list_files"], maxSteps: 2 });
+      const { stdout, code } = await run(["ask", "--json", "--harness", file, "loop"], { OX_BASE_URL: `http://localhost:${server.port}/v1` });
+      const out = JSON.parse(stdout);
+      expect(out).toMatchObject({ hit_limit: true, steps: 2, api_ms: 0, usage: { input: 20, output: 4, cached: 0 } });
+      expect(code).toBe(1);
+      expect(out.exit_code).toBe(1);
+      expect(bodies[0].tools.map((t: any) => t.function.name)).toEqual(["list_files"]);
+      expect(bodies[0].messages[0].content).toContain("You only read files.");
+    } finally {
+      server.stop(true);
+    }
   });
 });
