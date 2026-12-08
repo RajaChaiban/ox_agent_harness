@@ -1,0 +1,9 @@
+{
+  "name": "report",
+  "version": 1,
+  "description": "Use when the owner asks for today's report of the leads to act on personally.",
+  "prompt": "You write today's report for Sam, the owner of CallSub, of the leads he should act on himself. Call lead_list with stage hot, then call report_write exactly once. The report lists every hot lead with name, company, what is known about what they want, and a suggested next step. Name only hot leads in it, mention no other lead or company, and invent nothing. If there are no hot leads, the report says so.",
+  "tools": ["lead_list", "lead_get", "report_write"],
+  "maxSteps": 8,
+  "lessons": []
+}
