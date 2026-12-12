@@ -36,6 +36,43 @@ bun bench/cycle.ts --engine claude --model haiku
   arm that many times on fresh worlds, and `--harness-dir <dir>` uses the harness files in a
   folder in place of the hand-written ones of the same name.
 
+## The faster engine, arm F and parallel jobs
+
+```
+bun bench/cycle.ts --engine claude-session --model haiku --arms B,F --repeats 3
+bun bench/cycle.ts --engine claude-session --model haiku --arms F --concurrency 2
+```
+
+- `--engine claude-session` keeps one `claude` process open for each job (stream-json in and
+  out) and sends it only what is new each step, instead of starting a process per step. It has
+  the same isolation as `--engine claude`, uses a shorter answer format (`{"calls":[...]}` or
+  `{"text":"..."}`), and closes the process when the job ends, fails or times out. `ox` itself
+  takes it too: `ox ask --engine claude-session "..."` or `OX_ENGINE=claude-session`.
+  `--engine claude` is unchanged and stays the baseline.
+- Arm F (`--arms F`) uses the small harnesses in `harnesses-fast/`, picked by job type in code.
+  Before the model starts, the runner calls the read tools itself (lead record, research, voice
+  examples; the hot leads for the report) and puts the results in the prompt, so the model only
+  has the one write tool left. It runs on whichever engine `--engine` names, the fake one included.
+- `--concurrency <n>` (default 1) runs up to n jobs of a cycle at once for ox's arms; the report
+  job always runs last, and tool calls on one world take turns behind a lock. Arms N and X stay at
+  one. The cycle prints free memory first and drops to 1 below 1.5 GB.
+- Each row now has `ttftMs` (time to first token of the job's first step; for `--engine claude`,
+  which does not stream, the whole first call), `startMs` (process start, claude-session only)
+  and `concurrency`. The report shows, per arm and engine: solved, tokens per solved item, median
+  and p90 wall seconds per job, median time to first token, median process start, steps and
+  whole-cycle wall time, and says whether F is faster than B, matches N, and kept its solved count.
+
+To compare engines, run each command into its own folder and build one report from both:
+
+```
+bun bench/cycle.ts --engine claude --model haiku --arms B,N --repeats 3 --out results/old-engine
+bun bench/cycle.ts --engine claude-session --model haiku --arms B,F --repeats 3 --out results/session
+bun bench/report.ts --from results/old-engine,results/session --out results/combined
+```
+
+The run folders are not changed; `results/combined/` gets its own `summary.json` and
+`report.html`, and each problem and session log there names the folder it came from.
+
 ## The learning loop
 
 ```
@@ -76,7 +113,8 @@ Tests: `bun test` here, and `bun test` in `../ox-ts`. No test calls a model.
 | `world-<arm>.problems.json` | Rules broken in that arm (an empty list means none) |
 | `sessions/<arm>-<item>.jsonl` | The full conversation for each item (for arms N and X, Claude Code's raw result) |
 
-To rebuild the report from an existing run: `bun bench/report.ts results/<run-id>`.
+To rebuild the report from an existing run: `bun bench/report.ts results/<run-id>`. To build one
+report from several runs: `bun bench/report.ts --from results/a,results/b --out results/combined`.
 
 ## What is where
 
@@ -87,6 +125,10 @@ To rebuild the report from an existing run: `bun bench/report.ts results/<run-id
 | `gtm/mcp-server.ts` | The same nine tools as a local tool server, for arms N and X |
 | `gtm/labels.ts` | The six reply labels and what each does to a lead |
 | `harnesses/*.json` | The general harness and the four small ones |
+| `harnesses-fast/*.json` | Arm F's small harnesses: the data is given, only the write tool is left |
+| `bench/prefetch.ts` | What arm F fetches in code before the model starts |
+| `gtm/lock.ts` | The per-world lock that keeps parallel jobs from writing files together |
+| `../ox-ts/src/claude-session.ts` | The claude-session engine: one claude process per job |
 | `bench/items.ts`, `bench/checks.ts` | The thirteen work items and the scripts that check them |
 | `bench/classify.ts` | The classifier for arm C |
 | `bench/claude-code.ts` | How arms N and X start the `claude` command and read its result |
