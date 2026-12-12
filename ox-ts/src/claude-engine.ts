@@ -5,10 +5,10 @@ import { dirname, join } from "node:path";
 import type { Config } from "./config";
 import { addUsage, type ChatFn, type Reply, type ToolCall, type Usage } from "./llm";
 
-const RETRY_NOTE = "USER:\nYour last answer was not valid JSON. Answer again with only the JSON object.";
+export const RETRY_NOTE = "USER:\nYour last answer was not valid JSON. Answer again with only the JSON object.";
 const ERROR_CHARS = 600;
 /** One model call may not run longer than this; the process is killed so none is left behind. */
-const CALL_TIMEOUT_MS = Number(process.env.OX_CLAUDE_TIMEOUT_MS) || 180_000;
+export const CALL_TIMEOUT_MS = Number(process.env.OX_CLAUDE_TIMEOUT_MS) || 180_000;
 
 /** Runs the claude command with these arguments and this text on stdin, and returns what it printed. */
 export type ClaudeRun = (args: string[], stdin: string) => Promise<string>;
@@ -33,11 +33,15 @@ export function protocolPrompt(tools: unknown): string {
   ].join("\n");
 }
 
-/** The conversation after the system message, as plain text. Same input, same bytes. */
-export function renderTranscript(messages: unknown[]): string {
+/**
+ * The conversation after the system message, as plain text. Same input, same bytes.
+ * `from` skips the first messages in the output; they are still read for tool names.
+ */
+export function renderTranscript(messages: unknown[], from = 0): string {
   const names = new Map<string, string>();
   const parts: string[] = [];
-  for (const m of messages as Message[]) {
+  for (const [i, m] of (messages as Message[]).entries()) {
+    const keep = i >= from;
     if (m.role === "assistant") {
       const calls = ((m.tool_calls ?? []) as Message[]).map((c) => {
         names.set(String(c.id), String(c.function?.name ?? ""));
@@ -49,11 +53,11 @@ export function renderTranscript(messages: unknown[]): string {
         }
         return { name: c.function?.name, arguments: args };
       });
-      parts.push(`ASSISTANT:\n${JSON.stringify({ text: String(m.content ?? ""), calls })}`);
+      if (keep) parts.push(`ASSISTANT:\n${JSON.stringify({ text: String(m.content ?? ""), calls })}`);
     } else if (m.role === "tool") {
       const id = String(m.tool_call_id ?? "");
-      parts.push(`TOOL RESULT ${names.get(id) ?? "unknown"} (${id}):\n${String(m.content ?? "")}`);
-    } else {
+      if (keep) parts.push(`TOOL RESULT ${names.get(id) ?? "unknown"} (${id}):\n${String(m.content ?? "")}`);
+    } else if (keep) {
       parts.push(`USER:\n${String(m.content ?? "")}`);
     }
   }

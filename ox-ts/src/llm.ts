@@ -21,6 +21,10 @@ export interface Reply {
   usage: Usage;
   /** Time the provider spent on the request, when the engine reports it. */
   apiMs?: number;
+  /** From sending the request to the first streamed text, when the engine measures it. */
+  ttftMs?: number;
+  /** Time to start a model process for this request; absent when none was started. */
+  startMs?: number;
 }
 
 /** An engine: anything that can take the conversation and the tool list and give one reply. */

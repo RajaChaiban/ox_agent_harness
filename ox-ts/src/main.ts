@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Agent } from "./agent";
 import { claudeChat } from "./claude-engine";
+import { claudeSession } from "./claude-session";
 import { loadConfig, oxDir, parseEngine, parseMode, type Config } from "./config";
 import { loadHarness, type Harness } from "./harness";
 import type { ChatFn } from "./llm";
@@ -28,7 +29,9 @@ OPTIONS
   --mode <m>              ask | auto | full-access   (default auto)
   --base-url <url>        any OpenAI-compatible endpoint
   --harness <file>        JSON file with the prompt, tools and step limit to use
-  --engine <name>         http | claude   (claude runs the claude command as the model)
+  --engine <name>         http | claude | claude-session
+                          (claude runs the claude command as the model, once per step;
+                          claude-session keeps one claude process open for the whole turn)
 
 SETTINGS (environment, or ~/.ox/settings.json with the lowercase names)
   OX_API_KEY              also read: AI_GATEWAY_API_KEY, OPENAI_API_KEY
@@ -192,7 +195,8 @@ async function runOnce(agent: Agent, prompt: string, asJson: boolean): Promise<n
 }
 
 /** The chat function for the configured engine; undefined means the built-in HTTP client. */
-function engineChat(cfg: Config): ChatFn | undefined {
+function engineChat(cfg: Config): (ChatFn & { close?: () => void }) | undefined {
+  if (cfg.engine === "claude-session") return claudeSession();
   return cfg.engine === "claude" ? claudeChat : undefined;
 }
 
@@ -204,8 +208,10 @@ async function repl(cfg: Config, cwd: string, resume: boolean, harness?: Harness
     return next.done ? null : String(next.value);
   };
 
+  // One engine for the whole session: with claude-session it holds the open process, closed on the way out.
+  const engine = engineChat(cfg);
   const start = (path: string, history: Record<string, unknown>[] = []) =>
-    new Agent({ cfg, cwd, log: new EventLog(path), show: true, ask: readLine, history, harness, chat: engineChat(cfg) });
+    new Agent({ cfg, cwd, log: new EventLog(path), show: true, ask: readLine, history, harness, chat: engine });
 
   let sessionPath = newSessionPath(cwd);
   let agent = start(sessionPath);
@@ -257,6 +263,7 @@ async function repl(cfg: Config, cwd: string, resume: boolean, harness?: Harness
       process.stderr.write(`ox: ${(err as Error).message}\n`);
     }
   }
+  engine?.close?.();
   return 0;
 }
 
@@ -291,7 +298,7 @@ async function main(): Promise<number> {
   if (args.engine) {
     const engine = parseEngine(args.engine);
     if (!engine) {
-      process.stderr.write("ox: --engine must be http or claude\n");
+      process.stderr.write("ox: --engine must be http or claude (or claude-session)\n");
       return 2;
     }
     cfg.engine = engine;
@@ -338,8 +345,13 @@ async function main(): Promise<number> {
       history = toMessages(readEvents(saved));
     }
   }
-  const agent = new Agent({ cfg, cwd, log: new EventLog(sessionPath), show: !args.json, history, harness, chat: engineChat(cfg) });
-  return runOnce(agent, prompt, args.json);
+  const engine = engineChat(cfg);
+  const agent = new Agent({ cfg, cwd, log: new EventLog(sessionPath), show: !args.json, history, harness, chat: engine });
+  try {
+    return await runOnce(agent, prompt, args.json);
+  } finally {
+    engine?.close?.();
+  }
 }
 
 if (import.meta.main) {

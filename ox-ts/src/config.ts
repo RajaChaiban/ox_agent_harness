@@ -6,9 +6,12 @@ import { join } from "node:path";
 export type Mode = "ask" | "auto" | "full-access";
 export const MODES: Mode[] = ["ask", "auto", "full-access"];
 
-/** How the model is reached: an OpenAI-compatible endpoint, or the `claude` command. */
-export type Engine = "http" | "claude";
-export const ENGINES: Engine[] = ["http", "claude"];
+/**
+ * How the model is reached: an OpenAI-compatible endpoint, the `claude` command once per step,
+ * or one `claude` process kept open for a whole turn.
+ */
+export type Engine = "http" | "claude" | "claude-session";
+export const ENGINES: Engine[] = ["http", "claude", "claude-session"];
 
 export const DEFAULT_BASE_URL = "https://ai-gateway.vercel.sh/v1";
 export const DEFAULT_MODEL = "deepseek/deepseek-v4-flash";
