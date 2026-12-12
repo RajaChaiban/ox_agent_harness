@@ -2,6 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtraTool } from "../../ox-ts/src/tools";
+import { worldLock } from "./lock";
 import { STAGES, isDue, logEvent, readWorld, writeWorld, type Lead, type Stage, type World } from "./world";
 
 type Args = Record<string, unknown>;
@@ -197,19 +198,22 @@ export function gtmTools(worldDir: string): Record<string, ExtraTool> {
     },
   };
 
+  // Jobs running at the same time share the world's files: one tool call at a time per world.
+  const lock = worldLock(worldDir);
   const tools: Record<string, ExtraTool> = {};
   for (const name of GTM_TOOL_NAMES) {
     tools[name] = {
       spec: SPECS[name],
       risk: READS.has(name) ? "read" : "write",
       // Failures come back as a result the model can read, never as a thrown error.
-      run: async (args) => {
-        try {
-          return impl[name](args);
-        } catch (err) {
-          return { ok: false, output: (err as Error).message };
-        }
-      },
+      run: (args) =>
+        lock.run(() => {
+          try {
+            return impl[name](args);
+          } catch (err) {
+            return { ok: false, output: (err as Error).message };
+          }
+        }),
     };
   }
   return tools;
