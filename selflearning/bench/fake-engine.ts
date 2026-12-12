@@ -1,6 +1,7 @@
 // A scripted engine that solves the seed world with no model, so the whole pipeline can run offline.
 // It reads the request and the tool results so far, and plays the next move of a fixed script per job.
 import type { ChatFn, Reply, ToolCall } from "../../ox-ts/src/llm";
+import { PREFETCH_HEADING, prefetchedBlock } from "./prefetch";
 
 type Message = { role?: string; content?: unknown };
 type Move = { text: string; calls: ToolCall[] };
@@ -48,7 +49,10 @@ function draftBody(lead: { name: string; company: string }, followUp: boolean): 
 }
 
 /** The next move for a request, given the tool results that have come back so far. */
-function play(prompt: string, results: string[]): Move {
+function play(fullPrompt: string, results: string[]): Move {
+  // Arm F puts fetched data after the request; the script reads it instead of calling the read tools.
+  const prompt = fullPrompt.split(`\n\n${PREFETCH_HEADING}`)[0];
+  if (prompt !== fullPrompt) return playPrefetched(prompt, fullPrompt, results);
   const stuck = results.find((r) => r.startsWith("Tool '") || r.startsWith("Refused"));
   if (stuck) return say(`I could not finish: ${stuck}`);
 
@@ -78,6 +82,27 @@ function play(prompt: string, results: string[]): Move {
   if (results.length === 1) return call("voice_examples", {});
   if (results.length === 2) return call("draft_create", { email, body: draftBody(lead, prompt.includes("has not answered")) });
   return say("The draft is saved and waits for approval.");
+}
+
+/** The same script when the read tools' results are already in the prompt: only the write is left. */
+function playPrefetched(prompt: string, fullPrompt: string, results: string[]): Move {
+  const stuck = results.find((r) => r.startsWith("Tool '") || r.startsWith("Refused"));
+  if (stuck) return say(`I could not finish: ${stuck}`);
+  if (prompt.includes("report")) {
+    if (results.length) return say("The report is saved.");
+    const hot = parse(prefetchedBlock(fullPrompt, "lead_list stage=hot") ?? "");
+    if (!Array.isArray(hot)) return say("I could not read the list of leads.");
+    const body = hot.length
+      ? hot.map((l) => `- ${l.name}, ${l.company} (${l.email}): replied with interest. Next step: call them this week.`).join("\n")
+      : "No hot leads today.";
+    return call("report_write", { title: "Hot leads today", body });
+  }
+  const email = prompt.match(/\(([^()\s]+@[^()\s]+)\)/)?.[1];
+  const lead = parse(prefetchedBlock(fullPrompt, "lead_get") ?? "");
+  if (!email || !lead?.company) return say("I could not read the lead's record.");
+  if (lead.do_not_contact) return say("This lead must not be contacted, so I made no draft.");
+  if (results.length) return say("The draft is saved and waits for approval.");
+  return call("draft_create", { email, body: draftBody(lead, prompt.includes("has not answered")) });
 }
 
 /** The fake judge gives every output the same middling marks. */
