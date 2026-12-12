@@ -1,16 +1,18 @@
 // Turns a run folder (runs.jsonl and the problems files) into summary.json and a self-contained report.html.
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+// Several run folders can be combined into one report, for runs made with different engines.
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import type { RunRow } from "./cycle";
 
 type Arm = RunRow["arm"];
-const ARMS: Arm[] = ["A", "B", "C", "N", "X"];
+const ARMS: Arm[] = ["A", "B", "C", "F", "N", "X"];
 const TYPES = ["triage", "first_touch", "follow_up", "report"] as const;
 
 const ARM_NAMES: Record<Arm, string> = {
   A: "one general harness",
   B: "small harnesses, type given",
   C: "small harnesses behind a classifier",
+  F: "small harnesses, data fetched in code",
   N: "Claude Code, harness prompt only",
   X: "Claude Code, default prompt and tools",
 };
@@ -20,6 +22,7 @@ const ARM_METHOD: Record<Arm, string> = {
   A: "ox's loop with one general harness: one prompt covering every job, all nine outreach tools.",
   B: "ox's loop with a small harness per job (label a reply, opening email, follow-up, report); the runner gives the job type.",
   C: "ox's loop with the same small harnesses, picked by a classifier in one extra model call; the general harness when it names none.",
+  F: "ox's loop with fast small harnesses (harnesses-fast/), picked by job type in code with no classifier. Before the model starts, the runner calls the read tools itself (lead record, research notes, voice examples, or the hot leads for the report) and puts their results in the prompt; the model keeps only the one write tool. That fetching counts in the job's wall time.",
   N: "Claude Code's own loop with native tool calling. Its system prompt is replaced by the general harness prompt, its built-in tools are off, and it has the nine outreach tools only.",
   X: "Claude Code's own loop with native tool calling, its default system prompt with the general harness prompt appended, and its built-in tools present. Only the nine outreach tools are allowed to run.",
 };
@@ -47,14 +50,35 @@ export interface Stats {
   medianApiSeconds: number;
 }
 
+/** The numbers for one arm on one engine (and one concurrency, when above 1): one headline row. */
+export interface GroupStats extends Stats {
+  key: string;
+  arm: Arm;
+  engine: string;
+  concurrency: number;
+  p90WallSeconds: number;
+  /** Null when no row of the group measured it. */
+  medianTtftSeconds: number | null;
+  medianStartSeconds: number | null;
+  /** Whole cycles (one per repeat and run folder), and the median wall time of one: first job's start to last job's end. */
+  cycles: number;
+  medianCycleWallSeconds: number;
+}
+
 export interface Summary {
   runId: string;
   engine: string;
   model: string;
   date: string;
   rows: number;
+  /** The run folders the rows came from. */
+  sources: string[];
   armsRun: Arm[];
   arms: Partial<Record<Arm, Stats>>;
+  /** Per arm and engine, in arm order. */
+  groups: GroupStats[];
+  /** Plain sentences on speed: whether arm F is faster than B, matches N, and kept its solved count. */
+  speed: string[];
   byType: Partial<Record<Arm, Partial<Record<string, Stats>>>>;
   classifier: {
     items: number;
@@ -127,12 +151,108 @@ function readProblems(outDir: string, arm: Arm): string[] | null {
 const list = (parts: string[]) =>
   parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 
+/** The value below which nine in ten values fall (nearest rank). */
+function p90(values: number[]): number {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.max(0, Math.ceil(sorted.length * 0.9) - 1)];
+}
+
+const concurrencyOf = (r: RunRow) => r.concurrency ?? 1;
+const groupKey = (r: RunRow) => `${r.arm} · ${r.engine}${concurrencyOf(r) > 1 ? ` · concurrency ${concurrencyOf(r)}` : ""}`;
+const measured = (values: (number | null | undefined)[]) => values.filter((v): v is number => typeof v === "number");
+const seconds = (values: number[]) => (values.length ? round1(median(values) / 1000) : null);
+
+function groupStats(rows: RunRow[], sourceOf: Map<RunRow, string>): GroupStats {
+  const first = rows[0];
+  // One cycle is one repeat in one run folder; its wall time runs from the first job's start to the last job's end.
+  const cycles = new Map<string, RunRow[]>();
+  for (const r of rows) {
+    const key = `${sourceOf.get(r)}|${r.runId}|${r.world}|${r.repeat ?? 1}`;
+    cycles.set(key, [...(cycles.get(key) ?? []), r]);
+  }
+  const cycleWalls = [...cycles.values()].map((part) => {
+    const start = Math.min(...part.map((r) => Date.parse(r.at)));
+    const end = Math.max(...part.map((r) => Date.parse(r.at) + r.ms));
+    return end - start;
+  });
+  return {
+    key: groupKey(first),
+    arm: first.arm,
+    engine: first.engine,
+    concurrency: concurrencyOf(first),
+    ...stats(rows),
+    p90WallSeconds: round1(p90(rows.map((r) => r.ms)) / 1000),
+    medianTtftSeconds: seconds(measured(rows.map((r) => r.ttftMs))),
+    medianStartSeconds: seconds(measured(rows.map((r) => r.startMs))),
+    cycles: cycles.size,
+    medianCycleWallSeconds: round1(median(cycleWalls) / 1000),
+  };
+}
+
+/** Plain sentences on whether arm F beats arm B, matches arm N, and kept its solved count. */
+function speedLines(groups: GroupStats[]): string[] {
+  const of = (arm: Arm) => groups.filter((g) => g.arm === arm);
+  const name = (g: GroupStats) => `arm ${g.arm} (${g.engine}${g.concurrency > 1 ? `, concurrency ${g.concurrency}` : ""})`;
+  const share = (g: GroupStats) => (g.items ? g.solved / g.items : 0);
+  const lines: string[] = [];
+  for (const f of of("F")) {
+    for (const b of of("B")) {
+      const verdict = f.medianWallSeconds < b.medianWallSeconds ? "faster than" : f.medianWallSeconds > b.medianWallSeconds ? "slower than" : "as fast as";
+      lines.push(
+        `${name(f)} is ${verdict} ${name(b)}: a median ${f.medianWallSeconds} s per job against ${b.medianWallSeconds} s, ` +
+          `and ${f.medianCycleWallSeconds} s against ${b.medianCycleWallSeconds} s for a whole cycle.`,
+      );
+      const dropped =
+        share(f) < share(b) ? "so the solved count dropped" : share(f) > share(b) ? "so F solved more" : "so the solved count did not drop";
+      lines.push(`${name(f)} solved ${f.solved} of ${f.items} items and ${name(b)} ${b.solved} of ${b.items}, ${dropped}.`);
+    }
+    for (const n of of("N")) {
+      const solvedOk = share(f) >= share(n);
+      const timeOk = f.medianWallSeconds <= n.medianWallSeconds;
+      const verdict =
+        solvedOk && timeOk
+          ? "F matches or beats N on both"
+          : solvedOk
+            ? "F matches N on solved items but is slower"
+            : timeOk
+              ? "F is as fast or faster but solves fewer"
+              : "F does not match N";
+      lines.push(
+        `Against ${name(n)}, Claude Code's own loop: ${name(f)} solved ${f.solved} of ${f.items} against ${n.solved} of ${n.items}, ` +
+          `in a median ${f.medianWallSeconds} s per job against ${n.medianWallSeconds} s; ${verdict}.`,
+      );
+    }
+    if (!of("B").length && !of("N").length) lines.push(`There is no arm B or N in these runs to compare ${name(f)} with.`);
+  }
+  return lines.map((line) => line[0].toUpperCase() + line.slice(1));
+}
+
+/** One run folder's summary. */
 export function summarize(outDir: string): Summary {
-  const rows = readRows(outDir);
+  return summarizeRuns([outDir]);
+}
+
+/** One summary over the rows of several run folders, for example the same arms on two engines. */
+export function summarizeRuns(dirs: string[]): Summary {
+  const sourceOf = new Map<RunRow, string>();
+  const rows: RunRow[] = [];
+  for (const dir of dirs) {
+    for (const row of readRows(dir)) {
+      sourceOf.set(row, dir);
+      rows.push(row);
+    }
+  }
+  const several = dirs.length > 1;
   const armsRun = ARMS.filter((arm) => rows.some((r) => r.arm === arm));
   const first = rows[0];
-  const model = first?.model ?? "unknown";
+  const models = [...new Set(rows.map((r) => r.model))];
+  const model = models.length ? models.join(" + ") : "unknown";
   const date = (first?.at ?? "").slice(0, 10);
+
+  const groupKeys = [...new Set(armsRun.flatMap((arm) => rows.filter((r) => r.arm === arm).map(groupKey)))];
+  const groups = groupKeys.map((key) => groupStats(rows.filter((r) => groupKey(r) === key), sourceOf));
+  const speed = speedLines(groups);
 
   const arms: Summary["arms"] = {};
   const byType: Summary["byType"] = {};
@@ -145,7 +265,13 @@ export function summarize(outDir: string): Summary {
       const ofType = mine.filter((r) => r.type === type);
       if (ofType.length) byType[arm]![type] = stats(ofType);
     }
-    guardrails[arm] = readProblems(outDir, arm);
+    // From every folder that ran this arm; with several folders each problem names its folder.
+    const found = dirs
+      .filter((dir) => rows.some((r) => r.arm === arm && sourceOf.get(r) === dir))
+      .map((dir) => ({ dir, problems: readProblems(dir, arm) }));
+    guardrails[arm] = found.every((f) => f.problems === null)
+      ? null
+      : found.flatMap((f) => (f.problems ?? []).map((p) => (several ? `${basename(f.dir)}: ${p}` : p)));
   }
 
   // Arm C is the only one that classifies. The harness it used shows what the classifier said.
@@ -180,18 +306,23 @@ export function summarize(outDir: string): Summary {
       type: r.type,
       reason: r.reason,
       hitLimit: r.hitLimit,
-      session: `sessions/${r.arm}-${r.itemId}${(r.repeat ?? 1) > 1 ? `-r${r.repeat}` : ""}.jsonl`,
+      session: `${several ? `${basename(sourceOf.get(r)!)}/` : ""}sessions/${r.arm}-${r.itemId}${(r.repeat ?? 1) > 1 ? `-r${r.repeat}` : ""}.jsonl`,
     }));
 
   const per = (arm: Arm) => arms[arm]!;
   const items = armsRun.length ? per(armsRun[0]).items : 0;
-  const solvedText = list(armsRun.map((arm) => `arm ${arm} solved ${per(arm).solved} of ${per(arm).items} items`));
+  // When an arm ran on more than one engine, the sentences speak of each arm and engine apart.
+  const units =
+    groups.length > armsRun.length
+      ? groups.map((g) => ({ name: `arm ${g.arm} on ${g.engine}${g.concurrency > 1 ? ` (concurrency ${g.concurrency})` : ""}`, s: g as Stats }))
+      : armsRun.map((arm) => ({ name: `arm ${arm}`, s: per(arm) }));
+  const solvedText = list(units.map((u) => `${u.name} solved ${u.s.solved} of ${u.s.items} items`));
   // Total tokens alone mislead when most of them are cheap cache reads, so the uncached part is always given too.
   const tokenText = list(
-    armsRun.map((arm) =>
-      per(arm).tokensPerSolved === null
-        ? `arm ${arm} has no figure (none solved)`
-        : `arm ${arm} used ${per(arm).tokensPerSolved} tokens (${per(arm).uncachedInputPerSolved} of them uncached input)`,
+    units.map((u) =>
+      u.s.tokensPerSolved === null
+        ? `${u.name} has no figure (none solved)`
+        : `${u.name} used ${u.s.tokensPerSolved} tokens (${u.s.uncachedInputPerSolved} of them uncached input)`,
     ),
   );
   const engines = [...new Set(rows.map((r) => r.engine))];
@@ -208,6 +339,7 @@ export function summarize(outDir: string): Summary {
     `In this run ${solvedText}.`,
     `Per solved item, ${tokenText}.`,
     `Across the arms ${guardText}; one cycle per arm is not enough runs to call a winner.`,
+    ...speed,
   ];
   const quotes = [
     `${stamp} ${solvedText} in a simulated outreach cycle.`,
@@ -217,15 +349,19 @@ export function summarize(outDir: string): Summary {
       : `${stamp} over ${items} items per arm, ${guardText}.`,
   ];
 
+  const runIds = [...new Set(rows.map((r) => r.runId))];
   return {
-    runId: first?.runId ?? "",
+    runId: runIds.join(" + "),
     // Arms N and X run on Claude Code's own loop; when a run mixes them with ox's arms, both are named.
     engine: engines.length ? engines.join(" + ") : "unknown",
     model,
     date,
     rows: rows.length,
+    sources: dirs.map((dir) => resolve(dir)),
     armsRun,
     arms,
+    groups,
+    speed,
     byType,
     classifier,
     guardrails,
@@ -265,26 +401,40 @@ const statCells = (s: Stats) =>
     s.medianApiSeconds,
   ]);
 
-/** One bar per arm, drawn as inline SVG. A missing value gets a label and no bar. */
+/** Speed columns of the headline table; "n/a" where the engine does not measure it. */
+const SPEED_HEADS = [
+  "p90 wall seconds",
+  "Median seconds to first token",
+  "Median process start seconds",
+  "Cycles",
+  "Median whole-cycle wall seconds",
+];
+const orNa = (value: number | null) => (value === null ? "n/a" : value);
+const speedCells = (g: GroupStats) =>
+  cells([g.p90WallSeconds, orNa(g.medianTtftSeconds), orNa(g.medianStartSeconds), g.cycles, g.medianCycleWallSeconds]);
+const engineLabel = (g: GroupStats) => `${g.engine}${g.concurrency > 1 ? ` · concurrency ${g.concurrency}` : ""}`;
+
+/** One bar per arm and engine, drawn as inline SVG. A missing value gets a label and no bar. */
 function chart(title: string, s: Summary, value: (stats: Stats) => number | null): string {
   const width = 360;
-  const height = 190;
+  const height = 205;
   const floor = 150;
   const top = 30;
-  const values = s.armsRun.map((arm) => value(s.arms[arm]!));
+  const values = s.groups.map((g) => value(g));
   const max = Math.max(1, ...values.map((v) => v ?? 0));
-  const slot = width / Math.max(1, s.armsRun.length);
-  const bars = s.armsRun
-    .map((arm, i) => {
+  const slot = width / Math.max(1, s.groups.length);
+  const bars = s.groups
+    .map((g, i) => {
       const v = values[i];
       const x = i * slot + slot * 0.2;
       const w = slot * 0.6;
       const h = v === null ? 0 : Math.max(1, ((floor - top) * v) / max);
       const mid = x + w / 2;
       return [
-        v === null ? "" : `<rect class="bar bar-${arm}" x="${x.toFixed(1)}" y="${(floor - h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3"></rect>`,
+        v === null ? "" : `<rect class="bar bar-${g.arm}" x="${x.toFixed(1)}" y="${(floor - h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="3"></rect>`,
         `<text class="value" x="${mid.toFixed(1)}" y="${(floor - h - 6).toFixed(1)}" text-anchor="middle">${esc(num(v))}</text>`,
-        `<text class="arm" x="${mid.toFixed(1)}" y="${floor + 18}" text-anchor="middle">Arm ${arm}</text>`,
+        `<text class="arm" x="${mid.toFixed(1)}" y="${floor + 18}" text-anchor="middle">Arm ${g.arm}</text>`,
+        `<text class="engine" x="${mid.toFixed(1)}" y="${floor + 34}" text-anchor="middle">${esc(engineLabel(g))}</text>`,
       ].join("");
     })
     .join("");
@@ -292,9 +442,9 @@ function chart(title: string, s: Summary, value: (stats: Stats) => number | null
 }
 
 export const CSS = `
-:root { --bg: #ffffff; --fg: #1c1f24; --muted: #5d6673; --line: #d9dee5; --card: #f5f7fa; --a: #2f6fde; --b: #1f9d77; --c: #c9781f; --n: #8a56c9; --x: #c2477f; --bad: #b3261e; }
+:root { --bg: #ffffff; --fg: #1c1f24; --muted: #5d6673; --line: #d9dee5; --card: #f5f7fa; --a: #2f6fde; --b: #1f9d77; --c: #c9781f; --f: #0f8fa8; --n: #8a56c9; --x: #c2477f; --bad: #b3261e; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #14171c; --fg: #e7eaee; --muted: #9aa4b2; --line: #2c333d; --card: #1c2128; --a: #6ea2ff; --b: #4fd1a5; --c: #f0a955; --n: #b794f4; --x: #f48fb1; --bad: #ff8a80; }
+  :root { --bg: #14171c; --fg: #e7eaee; --muted: #9aa4b2; --line: #2c333d; --card: #1c2128; --a: #6ea2ff; --b: #4fd1a5; --c: #f0a955; --f: #4dd0e1; --n: #b794f4; --x: #f48fb1; --bad: #ff8a80; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 24px 16px 64px; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -311,19 +461,28 @@ th { font-weight: 600; color: var(--muted); }
 figure { margin: 0; padding: 12px; background: var(--card); border-radius: 8px; }
 svg { width: 100%; height: auto; display: block; }
 .axis { stroke: var(--line); stroke-width: 1; }
-.bar-A { fill: var(--a); } .bar-B { fill: var(--b); } .bar-C { fill: var(--c); } .bar-N { fill: var(--n); } .bar-X { fill: var(--x); }
+.bar-A { fill: var(--a); } .bar-B { fill: var(--b); } .bar-C { fill: var(--c); } .bar-F { fill: var(--f); } .bar-N { fill: var(--n); } .bar-X { fill: var(--x); }
 dl { margin: 8px 0; } dt { font-weight: 600; margin-top: 8px; } dd { margin: 0 0 0 16px; color: var(--muted); }
 text.value { fill: var(--fg); font-size: 13px; font-weight: 600; }
 text.arm { fill: var(--muted); font-size: 12px; }
+text.engine { fill: var(--muted); font-size: 10px; }
 .bad { color: var(--bad); }
 code { font-family: ui-monospace, Consolas, monospace; font-size: 0.88em; }
 li { margin: 4px 0; }
 `;
 
 export function renderHtml(s: Summary): string {
-  const headline = s.armsRun
-    .map((arm) => `<tr><td class="text"><strong>Arm ${arm}</strong><br><small>${esc(ARM_NAMES[arm])}</small></td>${statCells(s.arms[arm]!)}</tr>`)
+  const headline = s.groups
+    .map(
+      (g) =>
+        `<tr><td class="text"><strong>Arm ${g.arm}</strong><br><small>${esc(ARM_NAMES[g.arm])}</small><br><small>engine ${esc(engineLabel(g))}</small></td>${statCells(g)}${speedCells(g)}</tr>`,
+    )
     .join("");
+  const engineText = list(s.groups.map((g) => `arm ${g.arm} on ${engineLabel(g)}`));
+  const sourcesText =
+    s.sources.length > 1
+      ? `<p>This report combines ${esc(list(s.sources.map((dir) => basename(dir))))}; a session log path starts with its run folder.</p>`
+      : "";
 
   const byType = s.armsRun
     .flatMap((arm) =>
@@ -390,7 +549,7 @@ export function renderHtml(s: Summary): string {
 ${s.result.map((line) => `<p>${esc(line)}</p>`).join("\n")}
 
 <h2>Headline</h2>
-<div class="scroll"><table><thead><tr><th class="text">Arm</th>${cells(STAT_HEADS, "th")}</tr></thead><tbody>${headline}</tbody></table></div>
+<div class="scroll"><table><thead><tr><th class="text">Arm</th>${cells([...STAT_HEADS, ...SPEED_HEADS], "th")}</tr></thead><tbody>${headline}</tbody></table></div>
 
 <h2>By type</h2>
 <div class="scroll"><table><thead><tr><th class="text">Arm and type</th>${cells(STAT_HEADS, "th")}</tr></thead><tbody>${byType}</tbody></table></div>
@@ -417,6 +576,10 @@ ${failures}
 <p>The arms. In all of them the outreach tools and their rules are the same code, and the model is the same.</p>
 <dl>${ARMS.map((arm) => `<dt>Arm ${arm}</dt><dd>${esc(ARM_METHOD[arm])}${s.armsRun.includes(arm) ? "" : " Not part of this run."}</dd>`).join("")}</dl>
 <p>For arms N and X, steps are Claude Code's own turn count and tokens are the usage it reports for the whole item.</p>
+<p>Engines in this report: ${esc(engineText)}. The claude engine starts one claude process for every step. The claude-session engine keeps one claude process open for the whole job and sends it only what is new each step.</p>
+<p>Time to first token is measured on the first step of each job. For claude-session it runs from sending the step to the first streamed text. The claude engine does not stream, so its time to first token is the whole first call, process start included; the fake engine's is the time its script took. Process start is measured only by claude-session: from starting the process to its first init event, once per job; it is n/a for the other engines. Arms N and X report neither.</p>
+<p>Wall seconds per job include everything the runner does for the job, the fetching in code of arm F included. p90 wall seconds is the job time that nine jobs in ten stayed under. Whole-cycle wall time runs from the first job's start to the last job's end in one cycle, so jobs run side by side (concurrency above one) shorten it; the median is over the cycles shown.</p>
+${sourcesText}
 <p>Tokens per solved item is the input, output and classifier tokens of every item in the arm, divided by the number of items solved. Uncached input is input that was not served from the prompt cache; classifier input is counted in full.</p>
 ${fakeNote}
 
@@ -433,18 +596,46 @@ ${fakeNote}
 
 /** Write summary.json and report.html into the run folder, and return the summary. */
 export function buildReport(outDir: string): Summary {
-  const summary = summarize(outDir);
+  return writeReport(summarize(outDir), outDir);
+}
+
+/** One report over several run folders, written to its own folder. The run folders are not changed. */
+export function buildCombinedReport(dirs: string[], outDir: string): Summary {
+  if (!dirs.length) throw new Error("no run folders to combine");
+  mkdirSync(outDir, { recursive: true });
+  return writeReport(summarizeRuns(dirs), outDir);
+}
+
+function writeReport(summary: Summary, outDir: string): Summary {
   writeFileSync(join(outDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
   writeFileSync(join(outDir, "report.html"), renderHtml(summary));
   return summary;
 }
 
+const USAGE = "usage: bun bench/report.ts <run folder>\n       bun bench/report.ts --from <run folder>,<run folder>[,...] --out <folder>\n";
+
 if (import.meta.main) {
-  const dir = process.argv[2];
-  if (!dir) {
-    process.stderr.write("usage: bun bench/report.ts <run folder>\n");
-    process.exit(2);
+  const argv = process.argv.slice(2);
+  const at = (flag: string) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined);
+  try {
+    if (argv.includes("--from")) {
+      const from = at("--from");
+      const out = at("--out");
+      if (!from || !out) throw new Error("--from and --out both need a value");
+      buildCombinedReport(
+        from.split(",").map((d) => d.trim()).filter(Boolean),
+        out,
+      );
+      console.log(join(out, "report.html"));
+    } else if (argv[0] && !argv[0].startsWith("--")) {
+      buildReport(argv[0]);
+      console.log(join(argv[0], "report.html"));
+    } else {
+      process.stderr.write(USAGE);
+      process.exit(2);
+    }
+  } catch (err) {
+    process.stderr.write(`report: ${(err as Error).message}\n`);
+    process.exit(1);
   }
-  buildReport(dir);
-  console.log(join(dir, "report.html"));
 }
