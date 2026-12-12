@@ -28,6 +28,8 @@ const FIELDS: Record<keyof RunRow, string> = {
   world: "string", repeat: "number", harnessVersion: "number",
   judgeScore: "null", judgeInvented: "null", judgeVoice: "null", judgeRelevance: "null", judgeWouldSend: "null", judgeNote: "null",
   judgeInput: "number", judgeOutput: "number",
+  // The fake engine does not stream, so its first-token time is its whole first call; it starts no process.
+  ttftMs: "number", startMs: "null", concurrency: "number",
 };
 
 describe("full cycle on the fake engine", async () => {
