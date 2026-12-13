@@ -20,9 +20,12 @@ const block = (title: string, output: string) => `--- ${title} ---\n${output.tri
 export async function prefetchText(item: Item, tools: Record<string, ExtraTool>): Promise<string> {
   const run = async (name: string, args: Record<string, unknown>) => (await tools[name].run(args)).output;
   const parts: string[] = [];
+  let header = "";
   if (item.type === "first_touch" || item.type === "follow_up") {
     const email = item.leadEmail ?? "";
-    parts.push(block("lead_get", await run("lead_get", { email })));
+    const record = await run("lead_get", { email });
+    header = companyLine(record);
+    parts.push(block("lead_get", record));
     if (item.type === "first_touch") parts.push(block("research", await run("research", { email })));
     parts.push(block("voice_examples", await run("voice_examples", {})));
   } else if (item.type === "report") {
@@ -38,7 +41,20 @@ export async function prefetchText(item: Item, tools: Record<string, ExtraTool>)
       if (lead.email) parts.push(block(`lead_get ${lead.email}`, await run("lead_get", { email: lead.email })));
     }
   }
-  return parts.length ? `\n\n${PREFETCH_HEADING}\n\n${parts.join("\n\n")}` : "";
+  return parts.length ? `\n\n${PREFETCH_HEADING}\n\n${header}${parts.join("\n\n")}` : "";
+}
+
+/** Leads a draft job's data, so the company the email must name is the first thing the model reads. */
+export const COMPANY_LINE = "Company to name in the email, spelt exactly like this:";
+
+function companyLine(record: string): string {
+  try {
+    const company = JSON.parse(record)?.company;
+    return typeof company === "string" && company.trim() ? `${COMPANY_LINE} ${company}\n\n` : "";
+  } catch {
+    // A record that is not JSON is still given in full below.
+    return "";
+  }
 }
 
 /** The text of one fetched block in a prompt, or null when it is not there. */

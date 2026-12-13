@@ -10,9 +10,9 @@ import { parseCycleArgs, runCycle, type RunRow } from "../bench/cycle";
 import { fakeChat } from "../bench/fake-engine";
 import { buildItems } from "../bench/items";
 import { blankRow, loadFastHarnesses, loadHarnesses, runOxJob } from "../bench/job";
-import { PREFETCH_HEADING } from "../bench/prefetch";
+import { COMPANY_LINE, PREFETCH_HEADING } from "../bench/prefetch";
 import { Lock } from "../gtm/lock";
-import { readWorld, seedWorld } from "../gtm/world";
+import { readEvents, readWorld, seedData, seedWorld } from "../gtm/world";
 
 // Everything here runs on the scripted engine or on fake claude processes. Nothing starts the claude command.
 
@@ -74,6 +74,12 @@ describe("arm F: prefetch in code", async () => {
     expect(draft.prompt).toContain(PREFETCH_HEADING);
     expect(draft.prompt).toContain("--- lead_get ---");
     expect(draft.prompt).toContain('"company": "Northwind Dental"');
+    // The company the email must name leads the data, before the record.
+    expect(draft.prompt).toContain(`${PREFETCH_HEADING}
+
+${COMPANY_LINE} Northwind Dental
+
+--- lead_get ---`);
     expect(draft.prompt).toContain("--- research ---");
     expect(draft.prompt).toContain("--- voice_examples ---");
     const followUp = seen.find((s) => s.prompt.includes("has not answered"))!;
@@ -82,6 +88,7 @@ describe("arm F: prefetch in code", async () => {
     expect(followUp.prompt).toContain("--- voice_examples ---");
     const report = seen.find((s) => s.prompt.includes("today's report"))!;
     expect(report.prompt).toContain("--- lead_list stage=hot ---");
+    expect(report.prompt).not.toContain(COMPANY_LINE);
     expect(report.prompt).toContain("--- lead_get hannah@maple-street-vet.example ---");
     const triage = seen.find((s) => s.prompt.includes("Which kind of reply"))!;
     expect(triage.prompt).not.toContain(PREFETCH_HEADING);
@@ -92,6 +99,47 @@ describe("arm F: prefetch in code", async () => {
 
   test("rows carry the time to first token and the concurrency", () => {
     expect(rows.every((r) => typeof r.ttftMs === "number" && r.startMs === null && r.concurrency === 1)).toBe(true);
+  });
+});
+
+describe("arm F: the company-name check in draft_create", async () => {
+  /**
+   * The scripted engine, but its first draft of each job leaves the company out ("your firm").
+   * When draft_create refuses that, it sends the script's own draft, which names the company.
+   */
+  const forgetful: ChatFn = async (c, messages, tools, onText) => {
+    const all = messages as any[];
+    const isRefusal = (m: any) => m.role === "tool" && String(m.content).includes("does not name the lead's company");
+    const refusedAt = all.findIndex(isRefusal);
+    // The script stops on a refusal, so it is asked as if the refused step (its call and result) had not happened.
+    const shown = refusedAt < 0 ? all : all.filter((_, i) => i !== refusedAt && i !== refusedAt - 1);
+    const reply = await fakeChat(c, shown, tools, onText);
+    if (refusedAt >= 0) return reply;
+    for (const call of reply.calls) {
+      if (call.name !== "draft_create") continue;
+      const args = JSON.parse(call.arguments);
+      const company = seedData("train").leads.find((l) => l.email === args.email)!.company;
+      call.arguments = JSON.stringify({ ...args, body: args.body.split(company).join("your firm") });
+    }
+    return reply;
+  };
+  const out = join(root, "name");
+  const rows = await runCycle({ engine: "fake", model: "m", arms: ["B", "F"], out, chat: forgetful, runId: "t-name", log: quiet, freeMemory: plenty });
+  const drafts = (arm: string) => rows.filter((r) => r.arm === arm && (r.type === "first_touch" || r.type === "follow_up") && r.itemId !== "due-3");
+  const refusals = (arm: string) => readEvents(join(out, `world-${arm}`)).filter((e) => e.type === "draft_create_refused");
+
+  test("arm F's draft_create refuses the draft without the company, and the job fixes it and is solved", () => {
+    expect(drafts("F").length).toBe(5);
+    expect(drafts("F").map((r) => `${r.itemId}: ${r.reason}`)).toEqual(drafts("F").map((r) => `${r.itemId}: one waiting draft that passes the checks`));
+    expect(refusals("F").length).toBe(5);
+    // Refused draft, fixed draft, final answer: three steps, within the fast harness's four.
+    expect(drafts("F").every((r) => r.steps === 3 && !r.hitLimit)).toBe(true);
+    expect(readWorld(join(out, "world-F")).drafts.every((d) => !d.body.includes("your firm"))).toBe(true);
+  });
+
+  test("arm B keeps today's draft_create: the draft is saved, and the scripted check fails it as before", () => {
+    expect(refusals("B")).toEqual([]);
+    expect(drafts("B").every((r) => !r.solved && r.reason.startsWith("draft does not name the company"))).toBe(true);
   });
 });
 
