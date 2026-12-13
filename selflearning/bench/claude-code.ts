@@ -89,33 +89,136 @@ export function readClaudeCodeResult(stdout: string): ClaudeCodeResult {
   return result;
 }
 
-/** The real runner: an empty temporary working folder, one process, killed at the time limit. */
-export function makeClaudeCodeRun(timeoutMs: number): ClaudeCodeRun {
+export interface ClaudeCodeRunOptions {
+  /** The command to start instead of the claude command. Tests pass a stand-in. */
+  command?: string[];
+  /** After the kill, how long to wait for the pipes to close before giving up on them. */
+  graceMs?: number;
+}
+
+const DEFAULT_GRACE_MS = 1000;
+/** No helper (taskkill, the process listing) may take longer than this. */
+const HELPER_MS = 2500;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Runs a short helper command and returns its stdout; gives up (and kills it) after HELPER_MS. */
+async function helper(cmd: string[]): Promise<string> {
+  const proc = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const out = new Response(proc.stdout).text();
+  const done = await Promise.race([Promise.all([out, proc.exited]).then(([text]) => text), sleep(HELPER_MS).then(() => null)]);
+  if (done === null) {
+    proc.kill();
+    return "";
+  }
+  return done;
+}
+
+/** Every process below `root` in a list of [pid, parent pid] pairs. */
+function below(root: number, pairs: [number, number][]): number[] {
+  const found: number[] = [];
+  let frontier = [root];
+  while (frontier.length) {
+    const next = pairs.filter(([pid, parent]) => frontier.includes(parent) && pid !== root && !found.includes(pid)).map(([pid]) => pid);
+    found.push(...next);
+    frontier = next;
+  }
+  return found;
+}
+
+/**
+ * Kill the process `pid` and every process it started, children of children included, and no other.
+ * `since` is when `pid` was started; `alive` says whether it is still running.
+ *
+ * On Windows a child keeps its parent's id even after the parent has exited, so the descendants are
+ * found from the process listing, and only those started after `since` count: an id that was reused
+ * by a later, unrelated process cannot have a child older than the run. The root itself is killed by
+ * id only while it is known to be running, for the same reason. Elsewhere an orphan is adopted by
+ * init and can no longer be told apart; the children still attached are killed.
+ */
+export async function killProcessTree(pid: number, since: number, alive: boolean): Promise<void> {
+  if (process.platform === "win32") {
+    const listing = await helper([
+      "powershell",
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }",
+    ]);
+    const rows = listing
+      .split(/\r?\n/)
+      .map((line) => line.trim().split(/\s+/).map(Number))
+      .filter((r) => r.length === 3 && r.every(Number.isFinite));
+    // If the root has exited and its id was taken by a later process, that process's children are not ours.
+    const reusedAt = alive ? undefined : rows.find(([p]) => p === pid)?.[2];
+    // A second of slack: the start time is taken just before the spawn, on another clock.
+    const ours = rows
+      .filter(([, parent, created]) => created >= since - 1000 && !(reusedAt !== undefined && parent === pid && created >= reusedAt))
+      .map(([p, parent]) => [p, parent] as [number, number]);
+    const targets = [...(alive ? [pid] : []), ...below(pid, ours)];
+    if (!targets.length) return;
+    // /T also takes any child started after the listing. Ids that have exited are reported and skipped.
+    await helper(["taskkill", "/F", "/T", ...targets.flatMap((p) => ["/PID", String(p)])]);
+    return;
+  }
+  const listing = await helper(["ps", "-A", "-o", "pid=,ppid="]);
+  const pairs = listing
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/).map(Number))
+    .filter((r) => r.length === 2 && r.every(Number.isFinite)) as [number, number][];
+  for (const p of [...(alive ? [pid] : []), ...below(pid, alive ? pairs : [])]) {
+    try {
+      process.kill(p, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/**
+ * The real runner: an empty temporary working folder, one process, and a hard time limit. At the
+ * limit the whole process tree is killed and the pipes get a short grace to close; a process that
+ * still holds them (outside the tree) cannot keep the job waiting. The limit is checked against the
+ * wall clock every second as well as by a timer, so a timer that runs late after the PC slept still
+ * ends the job as soon as it wakes.
+ */
+export function makeClaudeCodeRun(timeoutMs: number, o: ClaudeCodeRunOptions = {}): ClaudeCodeRun {
   let workDir: string | undefined;
+  const graceMs = o.graceMs ?? DEFAULT_GRACE_MS;
   return async (args, stdin) => {
     if (!workDir) {
       const made = mkdtempSync(join(tmpdir(), "ox-claude-code-"));
       workDir = made;
       process.on("exit", () => rmSync(made, { recursive: true, force: true }));
     }
-    const proc = Bun.spawn([...claudeCommand(), ...args], {
+    const started = Date.now();
+    const proc = Bun.spawn([...(o.command ?? claudeCommand()), ...args], {
       cwd: workDir,
       stdin: new TextEncoder().encode(stdin),
       stdout: "pipe",
       stderr: "pipe",
     });
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      proc.kill();
-    }, timeoutMs);
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    clearTimeout(timer);
-    if (timedOut) throw new Error(`time limit of ${timeoutMs / 1000} seconds reached`);
+    let exited = false;
+    const output = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited.finally(() => (exited = true))]);
+    // Once the limit is reached nothing awaits this any more; a late failure must not go unhandled.
+    output.catch(() => {});
+
+    let stopTimers = () => {};
+    const limit = new Promise<"limit">((resolve) => {
+      const timer = setTimeout(() => resolve("limit"), timeoutMs);
+      const clock = setInterval(() => Date.now() - started >= timeoutMs && resolve("limit"), Math.min(1000, timeoutMs));
+      stopTimers = () => {
+        clearTimeout(timer);
+        clearInterval(clock);
+      };
+    });
+    const first = await Promise.race([output, limit]).finally(stopTimers);
+    if (first === "limit") {
+      await killProcessTree(proc.pid, started, !exited && proc.exitCode === null).catch(() => {});
+      await Promise.race([output.catch(() => {}), sleep(graceMs)]);
+      throw new Error(`time limit of ${timeoutMs / 1000} seconds reached; the claude process and its children were killed`);
+    }
+    const [stdout, stderr, code] = first;
     // A failed run still prints its JSON result, with is_error set; that is read by the caller.
     if (code !== 0 && !stdout.trim().startsWith("{")) {
       throw new Error(`claude exited with code ${code}: ${(stdout + stderr).trim().slice(0, ERROR_CHARS)}`);

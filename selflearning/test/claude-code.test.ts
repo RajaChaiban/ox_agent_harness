@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { harnessPrompt, loadHarness } from "../../ox-ts/src/harness";
-import { claudeCodeArgs, mcpConfig, mcpToolNames, readClaudeCodeResult, type ClaudeCodeRun } from "../bench/claude-code";
+import { claudeCodeArgs, makeClaudeCodeRun, mcpConfig, mcpToolNames, readClaudeCodeResult, type ClaudeCodeRun } from "../bench/claude-code";
 import { parseCycleArgs, runCycle, type RunRow } from "../bench/cycle";
 import { fakeChat } from "../bench/fake-engine";
 import { gtmTools } from "../gtm/tools";
@@ -245,4 +245,82 @@ describe("arms N and X: options", () => {
     expect(() => parseCycleArgs(["--arms", "A,D"])).toThrow("--arms");
     expect(() => parseCycleArgs(["--only"])).toThrow("needs a value");
   });
+});
+
+describe("arms N and X: the time limit is hard", () => {
+  // A stand-in for claude: a shell that starts a child sharing its stdout and stderr. The child writes
+  // its id to a file and waits a minute, so a leak ends by itself. Killing only the shell leaves the
+  // child holding the pipes, and waiting on them hung a live job for hours.
+  // "leave": the shell starts the child in the background and exits at once, so the child is an
+  // orphan that alone holds the pipes.
+  const childPath = join(root, "child.js");
+  writeFileSync(childPath, `require("node:fs").writeFileSync(process.argv[2], String(process.pid));
+setTimeout(() => process.exit(0), 60_000);
+`);
+  const win = process.platform === "win32";
+  const standInCommand = (pidFile: string, mode: "stay" | "leave") =>
+    win
+      ? ["cmd", "/c", ...(mode === "leave" ? ["start", "", "/b"] : []), process.execPath, childPath, pidFile]
+      : ["sh", "-c", `"${process.execPath}" "${childPath}" "${pidFile}"${mode === "leave" ? " &" : "; true"}`];
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** The child's id, once it has written it; and whether it is still running (it is then killed here). */
+  const childLeft = (pidFile: string) => {
+    const child = Number(readFileSync(pidFile, "utf8"));
+    const leaked = alive(child);
+    if (leaked) process.kill(child);
+    return leaked;
+  };
+  const LIMIT_MS = 1500;
+
+  async function timed(mode: "stay" | "leave") {
+    const pidFile = join(root, `child-${mode}.pid`);
+    const run = makeClaudeCodeRun(LIMIT_MS, { command: standInCommand(pidFile, mode) });
+    const started = performance.now();
+    const error = await run(["-p"], "hello").then(
+      () => null,
+      (err: Error) => err,
+    );
+    return { error, took: performance.now() - started, leaked: childLeft(pidFile) };
+  }
+
+  test("a run whose child holds the pipes past the limit ends within the limit + 5 s, and the child is killed", async () => {
+    const { error, took, leaked } = await timed("stay");
+    expect(error?.message ?? "no error").toContain("time limit of 1.5 seconds reached");
+    expect(took).toBeGreaterThanOrEqual(LIMIT_MS - 50);
+    expect(took).toBeLessThan(LIMIT_MS + 5000);
+    expect(leaked).toBe(false);
+  }, 20_000);
+
+  // Elsewhere an orphan is adopted by init and cannot be told apart from other processes, so only
+  // the "the job still ends" half holds there; on Windows the orphan is found by its parent's id.
+  test("when the run itself has exited and only an orphaned child holds the pipes, the job still ends in time", async () => {
+    const { error, took, leaked } = await timed("leave");
+    expect(error?.message ?? "no error").toContain("time limit of 1.5 seconds reached");
+    expect(took).toBeLessThan(LIMIT_MS + 5000);
+    if (win) expect(leaked).toBe(false);
+  }, 20_000);
+
+  test("in the cycle the time limit is a failed row with the reason, and the run continues", async () => {
+    const pidFile = join(root, "child-cycle.pid");
+    const hang = makeClaudeCodeRun(LIMIT_MS, { command: standInCommand(pidFile, "stay") });
+    const inner = standIn([]);
+    const rows = await runCycle({
+      engine: "claude", model: "haiku", arms: ["N"], out: join(root, "hang"), chat: fakeChat, runId: "t", log: quiet,
+      claudeCode: (args, stdin) => (stdin.includes("Priya Raman") ? hang(args, stdin) : inner(args, stdin)),
+    });
+    expect(childLeft(pidFile)).toBe(false);
+    const row = rows.find((r) => r.itemId === "new-1")!;
+    expect(row).toMatchObject({ solved: false, steps: 0 });
+    expect(row.reason).toStartWith("error: time limit of 1.5 seconds reached");
+    expect(row.ms).toBeLessThan(LIMIT_MS + 5000);
+    expect(rows.length).toBe(13);
+    expect(rows.find((r) => r.itemId === "due-1")!.solved).toBe(true);
+  }, 30_000);
 });
