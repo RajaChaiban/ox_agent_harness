@@ -140,3 +140,42 @@ describe("one report from several run folders", () => {
     expect(await bad.exited).toBe(1);
   });
 });
+
+describe("the method states the real number of cycles", () => {
+  /** Arms B and F, one row each per repeat, on the session engine. */
+  const repeats = (runId: string, arms: string[], n: number) =>
+    arms.flatMap((arm) =>
+      Array.from({ length: n }, (_, i) =>
+        job({ runId, arm, engine: "claude-session", itemId: "new-1", repeat: i + 1, start: i * 10, ms: 4000 }),
+      ),
+    );
+  const method = (html: string) => visible(html.slice(html.indexOf("<h2>Method</h2>"))).replace(/\s+/g, " ");
+
+  test("a combined report of three repeats says each arm ran 3 cycles, not once", () => {
+    const three = makeRun("three-repeats", repeats("r3", ["B", "F"], 3), { B: [], F: [] });
+    const out = join(root, "combined-three");
+    const s = buildCombinedReport([three], out);
+    expect(s.cyclesPerArm).toEqual({ B: 3, F: 3 });
+    const text = method(readFileSync(join(out, "report.html"), "utf8"));
+    expect(text).toContain("Each arm ran 3 cycles, each cycle on a freshly seeded world");
+    expect(text).not.toContain("ran once");
+  });
+
+  test("arms with different counts are named one by one, over every run folder", () => {
+    const first = makeRun("rep-first", repeats("a", ["B", "F"], 3), { B: [], F: [] });
+    const second = makeRun("rep-second", repeats("b", ["F"], 1), { F: [] });
+    const out = join(root, "combined-uneven");
+    const s = buildCombinedReport([first, second], out);
+    expect(s.cyclesPerArm).toEqual({ B: 3, F: 4 });
+    const html = readFileSync(join(out, "report.html"), "utf8");
+    expect(method(html)).toContain("Arm B ran 3 cycles and arm F ran 4 cycles, each cycle on a freshly seeded world");
+    const known = new Set(numbers(readFileSync(join(out, "summary.json"), "utf8")));
+    for (const n of numbers(visible(html))) expect(known.has(n) ? n : `${n} is not in summary.json`).toBe(n);
+  });
+
+  test("a single cycle says 1 cycle", () => {
+    const one = makeRun("one-cycle", repeats("o", ["B"], 1), { B: [] });
+    buildReport(one);
+    expect(method(readFileSync(join(one, "report.html"), "utf8"))).toContain("Arm B ran 1 cycle, each cycle");
+  });
+});

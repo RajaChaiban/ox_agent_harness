@@ -77,6 +77,8 @@ export interface Summary {
   arms: Partial<Record<Arm, Stats>>;
   /** Per arm and engine, in arm order. */
   groups: GroupStats[];
+  /** Whole cycles each arm ran, over every engine, repeat and run folder. */
+  cyclesPerArm: Partial<Record<Arm, number>>;
   /** Plain sentences on speed: whether arm F is faster than B, matches N, and kept its solved count. */
   speed: string[];
   byType: Partial<Record<Arm, Partial<Record<string, Stats>>>>;
@@ -361,6 +363,9 @@ export function summarizeRuns(dirs: string[]): Summary {
     armsRun,
     arms,
     groups,
+    cyclesPerArm: Object.fromEntries(
+      armsRun.map((arm) => [arm, groups.filter((g) => g.arm === arm).reduce((n, g) => n + g.cycles, 0)]),
+    ) as Partial<Record<Arm, number>>,
     speed,
     byType,
     classifier,
@@ -471,6 +476,19 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.88em; }
 li { margin: 4px 0; }
 `;
 
+const cycleCount = (n: number) => `${n} ${n === 1 ? "cycle" : "cycles"}`;
+
+/** How many cycles each arm ran, from the rows: the same for all arms in one sentence, else arm by arm. */
+export function cyclesText(s: Summary): string {
+  const counts = s.armsRun.map((arm) => [arm, s.cyclesPerArm[arm] ?? 0] as const);
+  const each = ", each cycle on a freshly seeded world, with the same items in the same order.";
+  if (counts.length && counts.every(([, n]) => n === counts[0][1])) {
+    return `${counts.length > 1 ? "Each arm" : `Arm ${counts[0][0]}`} ran ${cycleCount(counts[0][1])}${each}`;
+  }
+  const parts = counts.map(([arm, n], i) => `${i ? "arm" : "Arm"} ${arm} ran ${cycleCount(n)}`);
+  return `${list(parts)}${each}`;
+}
+
 export function renderHtml(s: Summary): string {
   const headline = s.groups
     .map(
@@ -572,7 +590,7 @@ ${classifier}
 ${failures}
 
 <h2>Method</h2>
-<p>Engine: ${esc(s.engine)}. Model: ${esc(s.model)}. Date: ${esc(s.date)}. Rows in runs.jsonl: ${s.rows} (${esc(counts)}). Each arm ran once, on a freshly seeded world, with the same items in the same order.</p>
+<p>Engine: ${esc(s.engine)}. Model: ${esc(s.model)}. Date: ${esc(s.date)}. Rows in runs.jsonl: ${s.rows} (${esc(counts)}). ${esc(cyclesText(s))}</p>
 <p>The arms. In all of them the outreach tools and their rules are the same code, and the model is the same.</p>
 <dl>${ARMS.map((arm) => `<dt>Arm ${arm}</dt><dd>${esc(ARM_METHOD[arm])}${s.armsRun.includes(arm) ? "" : " Not part of this run."}</dd>`).join("")}</dl>
 <p>For arms N and X, steps are Claude Code's own turn count and tokens are the usage it reports for the whole item.</p>
