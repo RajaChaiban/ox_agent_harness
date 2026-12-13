@@ -86,3 +86,30 @@ plainly whether F is faster than B, whether it matches N, and whether solved cou
 - Three repeats are more than one, but still a small sample.
 - Prefetch moves work from the model to code; a fair comparison counts the job's whole wall
   time, including the prefetch.
+
+## Addition, 2026-12-12: fixes after the first live comparison
+
+Found in the live run: arm F missed "draft names the company" 5 times in 4 cycles (others 2 in 3);
+an arm N job hung 10,687 s despite its 300 s limit (internet outage); the combined report says
+"Each arm ran once".
+
+1. **Company name.** First find out from the failed drafts in `results/session` and
+   `results/session-c2` why the name was missed (left out, misspelt, shortened, or a check that is
+   too strict). Then fix it at the cause: a prompt or prefetch layout change, and for arm F a
+   code check in `draft_create` that refuses a first-touch or follow-up draft whose body does not
+   contain the lead's company as the record spells it, saying why, so the model can fix it in the
+   next step. Arms A, B, C, N and X keep today's tool behaviour so the baseline stays the same.
+   The check in `checks.ts` must not be loosened.
+2. **Hard time limit for arm N/X jobs.** A job of Claude Code's own loop must end within its
+   limit even if a child process holds the output pipes or the PC paused: kill the whole process
+   tree it started (by PID, children included, never other processes) and stop waiting on its
+   pipes, then record the row as failed with a time-limit reason.
+3. **Report text.** The method section states the real number of cycles per arm.
+
+| # | Outcome | How it is shown |
+|---|---|---|
+| 28 | Cause of the misses is written down | The builder's report quotes the failed drafts' relevant lines and names the cause |
+| 29 | Name check works | Tests: arm F's `draft_create` refuses a body without the company and accepts one with it; other arms unchanged |
+| 30 | F keeps its speed and solves at least as many as B | Live: `bun bench/cycle.ts --engine claude-session --model haiku --arms F --repeats 3` solves ≥ 37/39, median wall per job still below N's 4.5 s, outbox empty |
+| 31 | The hang cannot recur | Test: a fake Claude Code run whose child keeps the pipe open past the limit ends within limit + 5 s, and the child is killed |
+| 32 | Report text right | A combined report with 3 repeats says 3 cycles, not "once" |
