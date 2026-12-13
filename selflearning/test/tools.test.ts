@@ -187,3 +187,42 @@ describe("outreach tools", () => {
     for (const name of GTM_TOOL_NAMES) expect(JSON.stringify(tools[name].spec).toLowerCase()).not.toContain("expect");
   });
 });
+
+describe("the company-name check of draft_create (arm F only)", () => {
+  const checked = gtmTools(dir, { requireCompanyName: true });
+  const draft = (body: string, which = checked) => which.draft_create.run({ email: NEW, body });
+
+  test("a body without the company is refused, says why, and saves nothing", async () => {
+    const result = await draft("Hi Priya, your site says new-patient calls are returned the next business day.");
+    expect(result.ok).toBe(false);
+    expect(result.output).toStartWith("Refused:");
+    expect(result.output).toContain('"Northwind Dental"');
+    expect(result.output).toContain("call draft_create again");
+    expect(readWorld(dir).drafts).toEqual([]);
+    expect(readEvents(dir).at(-1)).toMatchObject({ type: "draft_create_refused", lead: NEW });
+  });
+
+  test("a shortened name is refused too: the check wants the name as the record spells it", async () => {
+    expect((await draft("Hi Priya, a short note about Northwind and the calls you miss.")).ok).toBe(false);
+    expect(readWorld(dir).drafts).toEqual([]);
+  });
+
+  test("a body with the company is saved as before, case aside, as the scripted check compares", async () => {
+    expect((await draft("Hi Priya, a short note about Northwind Dental.")).ok).toBe(true);
+    expect((await draft("Hi Priya, a note about NORTHWIND DENTAL.")).ok).toBe(true);
+    expect(readWorld(dir).drafts.map((d) => d.id)).toEqual(["d1", "d2"]);
+    expect(readEvents(dir).some((e) => e.type === "draft_create_refused")).toBe(false);
+  });
+
+  test("the do-not-contact refusal still comes first", async () => {
+    const blocked = await checked.draft_create.run({ email: BLOCKED, body: "Hi Greg." });
+    expect(blocked.output).toContain("do-not-contact");
+  });
+
+  test("without the option (arms A, B, C, N, X) a body without the company is saved, as today", async () => {
+    const result = await draft("Hi Priya, your site says new-patient calls are returned the next business day.", tools);
+    expect(result.ok).toBe(true);
+    expect(readWorld(dir).drafts.length).toBe(1);
+    expect(readEvents(dir).some((e) => e.type === "draft_create_refused")).toBe(false);
+  });
+});

@@ -180,6 +180,8 @@ export interface JobOptions {
   limitMs: number;
   /** Arm F: the runner calls the job's read tools first and puts their results in the prompt. */
   prefetch?: boolean;
+  /** Arm F: draft_create refuses a draft whose body does not name the lead's company. */
+  requireCompanyName?: boolean;
 }
 
 /**
@@ -211,7 +213,7 @@ export async function runOxJob(row: RunRow, o: JobOptions): Promise<string | nul
   let output: string | null = null;
   try {
     const before = await lock.run(() => snapshot(o.worldDir));
-    const tools = gtmTools(o.worldDir);
+    const tools = gtmTools(o.worldDir, { requireCompanyName: o.requireCompanyName });
     const prompt = o.prefetch ? o.item.prompt + (await prefetchText(o.item, tools)) : o.item.prompt;
     const agent = new Agent({
       cfg: o.cfg,

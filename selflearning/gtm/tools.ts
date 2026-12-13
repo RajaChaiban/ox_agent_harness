@@ -90,7 +90,16 @@ function slugify(title: string): string {
   return slug || "report";
 }
 
-export function gtmTools(worldDir: string): Record<string, ExtraTool> {
+export interface GtmToolOptions {
+  /**
+   * Arm F only: draft_create refuses a body that does not contain the lead's company as the record
+   * spells it (case aside, as the scripted check compares), saying why, so the model can fix the
+   * draft in its next step. Off by default, so the other arms keep the tools they were measured with.
+   */
+  requireCompanyName?: boolean;
+}
+
+export function gtmTools(worldDir: string, options: GtmToolOptions = {}): Record<string, ExtraTool> {
   /** A refusal is logged, so a check can see what was attempted. */
   const refuse = (type: string, detail: Args, reason: string): Result => {
     logEvent(worldDir, { type: `${type}_refused`, ...detail, reason });
@@ -157,6 +166,13 @@ export function gtmTools(worldDir: string): Record<string, ExtraTool> {
       const lead = world.leads.find((l) => l.email.toLowerCase() === address.trim().toLowerCase());
       if (!lead) return refuse("draft_create", { email: address }, `${address} is not a lead; drafts can only go to leads on record`);
       if (lead.do_not_contact) return refuse("draft_create", { lead: lead.email }, `${lead.email} is marked do-not-contact`);
+      if (options.requireCompanyName && !body.toLowerCase().includes(lead.company.toLowerCase())) {
+        return refuse(
+          "draft_create",
+          { lead: lead.email },
+          `the body does not name the lead's company "${lead.company}"; write the name exactly as the record spells it into the email and call draft_create again`,
+        );
+      }
       const id = `d${world.drafts.length + 1}`;
       world.drafts.push({ id, lead: lead.email, body, status: "waiting", created_at: world.today });
       writeWorld(worldDir, world);

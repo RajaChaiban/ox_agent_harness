@@ -250,6 +250,7 @@ export async function runCycle(opts: CycleOptions): Promise<RunRow[]> {
         sessionPath: join(out, "sessions", `${arm}-${item.id}${tag}.jsonl`),
         limitMs: limit,
         prefetch: arm === "F",
+        requireCompanyName: arm === "F",
       });
       row.apiMs = Math.round(row.apiMs + classifierApiMs);
       row.ms = Math.round(performance.now() - started);
