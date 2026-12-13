@@ -31,6 +31,9 @@ bun bench/cycle.ts --engine claude --model haiku
   and only the outreach tools; X keeps Claude Code's default prompt and built-in tools, with only
   the outreach tools allowed to run. Both reach the tools through `gtm/mcp-server.ts`, a small
   local tool server, so the same rules apply. With `--engine fake` these arms are skipped.
+  Each of their jobs has a hard 300-second limit: at the limit the `claude` process and every
+  process it started are killed by process id (nothing else), the runner stops waiting on their
+  output after a second, and the row is recorded as failed with "time limit … reached".
 
 - `--world train|holdout` picks the set of leads (default `train`), `--repeats <n>` runs each
   arm that many times on fresh worlds, and `--harness-dir <dir>` uses the harness files in a
@@ -53,6 +56,9 @@ bun bench/cycle.ts --engine claude-session --model haiku --arms F --concurrency 
   Before the model starts, the runner calls the read tools itself (lead record, research, voice
   examples; the hot leads for the report) and puts the results in the prompt, so the model only
   has the one write tool left. It runs on whichever engine `--engine` names, the fake one included.
+  The fetched data starts with the company the email must name, and in arm F only, `draft_create`
+  refuses a draft whose body does not contain the lead's company as the record spells it, saying
+  so, so the model can fix the draft in its next step. The other arms keep the tools unchanged.
 - `--concurrency <n>` (default 1) runs up to n jobs of a cycle at once for ox's arms; the report
   job always runs last, and tool calls on one world take turns behind a lock. Arms N and X stay at
   one. The cycle prints free memory first and drops to 1 below 1.5 GB.
@@ -71,7 +77,8 @@ bun bench/report.ts --from results/old-engine,results/session --out results/comb
 ```
 
 The run folders are not changed; `results/combined/` gets its own `summary.json` and
-`report.html`, and each problem and session log there names the folder it came from.
+`report.html`, and each problem and session log there names the folder it came from. The method
+section says how many cycles each arm ran, counted over every folder and repeat.
 
 ## The learning loop
 
