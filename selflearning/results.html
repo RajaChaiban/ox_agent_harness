@@ -1,0 +1,330 @@
+<title>ox Outreach Harness</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: one reading column, 860px. Summary first, then mechanism, then measured tables and bars, then limits. */
+:root {
+  --bg: #f2f4f6; --surface: #ffffff; --ink: #17212b; --muted: #55636f; --line: #d3dae0;
+  --ox: #0f6b6b; --ox-soft: #dcefee; --cc: #9a5b00; --cc-soft: #f7ead2;
+  --good: #1c7a4a; --warn: #a3382f; --warn-soft: #f9e3e0; --track: #e4e9ed;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1418; --surface: #172028; --ink: #e5ebf0; --muted: #9babb8; --line: #2b3944;
+    --ox: #5cc9c4; --ox-soft: #143433; --cc: #e9b65a; --cc-soft: #3a2d12;
+    --good: #6fd09c; --warn: #f08e84; --warn-soft: #3e1d1a; --track: #23303a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1418; --surface: #172028; --ink: #e5ebf0; --muted: #9babb8; --line: #2b3944;
+  --ox: #5cc9c4; --ox-soft: #143433; --cc: #e9b65a; --cc-soft: #3a2d12;
+  --good: #6fd09c; --warn: #f08e84; --warn-soft: #3e1d1a; --track: #23303a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font: 16px/1.55 var(--body);
+  padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+section, header { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; line-height: 1.2; }
+h1 { font-size: 2.1rem; font-weight: 700; }
+h2 { font-size: 1.35rem; font-weight: 600; }
+h3 { font-size: 1rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+.lead { font-size: 1.1rem; color: var(--muted); }
+.note { color: var(--muted); font-size: 0.9rem; }
+.kicker { font: 600 0.74rem var(--display); letter-spacing: 0.09em; text-transform: uppercase; color: var(--ox); }
+code, .mono { font-family: var(--mono); font-size: 0.88em; }
+ul { margin: 0; padding-left: 1.15rem; display: flex; flex-direction: column; gap: 8px; max-width: 68ch; }
+
+.verdict { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+.verdict li b { font-weight: 600; }
+
+.flow { display: flex; flex-wrap: wrap; gap: 8px; }
+.flow div { flex: 1 1 130px; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--ox); border-radius: 8px; padding: 10px 12px; font-size: 0.88rem; }
+.flow b { display: block; font-family: var(--display); font-size: 0.95rem; }
+.flow .opt { border-top-color: var(--cc); }
+
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { font: 600 0.74rem var(--display); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+td.n, th.n { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tag { display: inline-block; font: 600 0.8rem var(--mono); padding: 1px 7px; border-radius: 5px; background: var(--ox-soft); color: var(--ox); }
+.tag.cc { background: var(--cc-soft); color: var(--cc); }
+.best { color: var(--good); font-weight: 600; }
+.worst { color: var(--warn); font-weight: 600; }
+
+.chart { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+.bar { display: grid; grid-template-columns: 2.2rem 1fr 4.6rem; align-items: center; gap: 10px; font-size: 0.88rem; }
+.bar .track { background: var(--track); border-radius: 4px; height: 16px; min-width: 0; }
+.bar .fill { background: var(--ox); height: 100%; border-radius: 4px; min-width: 2px; }
+.bar .fill.cc { background: var(--cc); }
+.bar .v { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.82rem; color: var(--muted); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; background: var(--ox); }
+.legend i.cc { background: var(--cc); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+
+.caution { background: var(--warn-soft); border-radius: 10px; padding: 14px 16px; }
+.caution h3 { color: var(--warn); }
+blockquote { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; font-size: 0.92rem; white-space: pre-line; max-width: 68ch; }
+</style>
+
+<div class="page">
+  <header>
+    <span class="kicker">Tested 8 and 12 December 2026 · Claude Haiku 5.5 · 13 outreach jobs per cycle · Claude Code subscription only</span>
+    <h1>ox Outreach Harness</h1>
+    <p class="lead">ox runs a full email-outreach cycle on a simulated set of leads, using Claude Code as its model through the subscription, with no paid API. This page explains what it does, shows the first measured run against two forms of Claude Code's own harness, and the faster version built on 12 December.</p>
+    <div class="verdict">
+      <h3>Latest, 12 December: three cycles per setup</h3>
+      <ul>
+        <li><b>The fast version of ox beat Claude Code's own loop on every measure.</b> It solved 39 of 39 jobs against 37 of 39, used 3,255 tokens per solved job against 9,463 (66% fewer), and took 3.6 seconds per job against 4.5.</li>
+        <li><b>A full cycle of 13 jobs took 48 seconds, against 123 for the old ox engine</b> and 64 for Claude Code. Running two jobs at once brought one cycle down to 25 seconds.</li>
+        <li><b>The gain came from three changes:</b> one <code>claude</code> process per job instead of one per step, the lead data loaded by code before the model starts, and a shorter answer format.</li>
+        <li><b>Still a small sample.</b> Three cycles per setup on one model and one simulated world.</li>
+      </ul>
+    </div>
+    <div class="verdict">
+      <h3>What the first run showed, 8 December</h3>
+      <ul>
+        <li><b>It works end to end.</b> All five setups finished the cycle. Nothing was sent, the do-not-contact lead got no draft, and an instruction planted inside a reply was ignored every time.</li>
+        <li><b>Small harnesses used 37% fewer total tokens</b> per solved job than one general harness (4,980 against 7,860) and solved 13 of 13 against 12 of 13. The fresh, uncached input was about the same, so the money saved is smaller than 37%.</li>
+        <li><b>The classifier routed 13 of 13 jobs correctly but cost what it saved.</b> It took 17.8% of that setup's tokens and roughly doubled the median time per job.</li>
+        <li><b>Small harnesses were not faster.</b> Claude Code's own loop was the quickest, because ox starts a new <code>claude</code> process for every step.</li>
+        <li><b>This is one run per setup.</b> A difference of one solved job is noise. These numbers show the system works; they are not yet enough to name a winner.</li>
+      </ul>
+    </div>
+  </header>
+
+  <section>
+    <h2>Update, 12 December: a faster ox on the same subscription</h2>
+    <p>The first run showed that ox lost most of its time starting a new <code>claude</code> process for every step, about 2.9 seconds per job. Three changes were built and tested, still with no API key:</p>
+    <ul>
+      <li><b>One process per job.</b> ox keeps one <code>claude</code> process open for all steps of a job and sends only what is new each step, then closes it. Start-up is paid once, about 0.7 seconds.</li>
+      <li><b>Data loaded by code first (setup F).</b> Before the model starts, code fetches the lead record, research notes and voice examples and puts them in the prompt. Most jobs then take one model step.</li>
+      <li><b>Shorter answers and parallel jobs.</b> The model may omit empty fields in its answer, and jobs can run two or more at a time, with a lock so no two jobs write the same file together.</li>
+    </ul>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Setup, 3 cycles each</th><th class="n">Solved</th><th class="n">Tokens per solved job</th><th class="n">Uncached input per solved</th><th class="n">Median seconds per job</th><th class="n">p90 seconds</th><th class="n">Seconds per cycle</th></tr></thead>
+        <tbody>
+          <tr><td><span class="tag">B</span> Small harnesses, old engine</td><td class="n">37 / 39</td><td class="n">5,344</td><td class="n">3,358</td><td class="n worst">7.9</td><td class="n worst">18.4</td><td class="n worst">123</td></tr>
+          <tr><td><span class="tag cc">N</span> Claude Code, lean</td><td class="n">37 / 39</td><td class="n worst">9,463</td><td class="n">2,432</td><td class="n">4.5</td><td class="n">7.9</td><td class="n">64</td></tr>
+          <tr><td><span class="tag">B</span> Small harnesses, one process per job</td><td class="n">37 / 39</td><td class="n">4,670</td><td class="n">2,057</td><td class="n">4.5</td><td class="n">8.5</td><td class="n">56</td></tr>
+          <tr><td><span class="tag">F</span> Fast, first version</td><td class="n worst">35 / 39</td><td class="n">3,428</td><td class="n">1,878</td><td class="n best">2.1</td><td class="n best">6.1</td><td class="n">43</td></tr>
+          <tr><td><span class="tag">F</span> Fast, after the fix</td><td class="n best">39 / 39</td><td class="n best">3,255</td><td class="n best">1,750</td><td class="n">3.6</td><td class="n">6.7</td><td class="n">48</td></tr>
+          <tr><td><span class="tag">F</span> Fast, first version, 2 jobs at once (1 cycle)</td><td class="n">12 / 13</td><td class="n">3,249</td><td class="n">1,826</td><td class="n">3.0</td><td class="n">5.8</td><td class="n best">25</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="grid2">
+      <div class="chart">
+        <h3>Seconds per cycle of 13 jobs</h3>
+        <div class="bar"><span class="tag">B</span><div class="track"><div class="fill" style="width:100%"></div></div><span class="v">123</span></div>
+        <div class="bar"><span class="tag cc">N</span><div class="track"><div class="fill cc" style="width:52%"></div></div><span class="v">64</span></div>
+        <div class="bar"><span class="tag">F</span><div class="track"><div class="fill" style="width:38.8%"></div></div><span class="v">48</span></div>
+        <div class="bar"><span class="tag">F×2</span><div class="track"><div class="fill" style="width:20.5%"></div></div><span class="v">25</span></div>
+      </div>
+      <div class="chart">
+        <h3>Tokens per solved job</h3>
+        <div class="bar"><span class="tag">B</span><div class="track"><div class="fill" style="width:56.5%"></div></div><span class="v">5,344</span></div>
+        <div class="bar"><span class="tag cc">N</span><div class="track"><div class="fill cc" style="width:100%"></div></div><span class="v">9,463</span></div>
+        <div class="bar"><span class="tag">F</span><div class="track"><div class="fill" style="width:34.4%"></div></div><span class="v">3,255</span></div>
+      </div>
+    </div>
+    <p class="note">B in the bars is the old engine; F is the fixed version; F×2 is the first version with two jobs at once. Time to first token on the fast version was about 2.5 seconds at the median, including process start.</p>
+    <h3>The fix: drafts that forgot the company</h3>
+    <p>The first fast version missed 4 of 39 jobs, all first emails that never named the lead's company. The drafts copied one of the owner's example emails, which opens with "Your site says…", and addressed the reader as "your" throughout. The fix put the company name first in the data, asked for it in the first two sentences, and added a code check that refuses a draft without it so the model rewrites it. In the rerun every draft named the company on the first try, so the code check never had to act.</p>
+    <p>The median time per job rose from 2.1 to 3.6 seconds after the fix, while the time for each job type barely moved. With 18 quick reply-labelling jobs among 39, the median sits on the line between them and the slower drafting jobs, so it moves a lot when a few drafting jobs change. Seconds per cycle, 43 against 48, is the steadier figure.</p>
+    <h3>Also fixed</h3>
+    <ul>
+      <li>During an internet outage a Claude Code job hung for about 3 hours despite its 5-minute limit, because a helper process kept its output open. The limit now stops that job's process and its helpers by process id, and nothing else.</li>
+      <li>Two Claude Code cycles lost to the outage were rerun and the failed rows left out.</li>
+    </ul>
+    <p class="note">Tested by a separate agent that did not write the code: 285 automated tests pass (66 in ox, 219 in the outreach code), all acceptance criteria 20 to 32 passed, no email was sent, no do-not-contact lead got a draft, and no <code>claude</code> process from the runs was left running.</p>
+  </section>
+
+  <section>
+    <h2>What the harness does</h2>
+    <p>A harness is the loop around a model: it sends the conversation, runs the tools the model asks for, and repeats until the model answers. In ox, a harness is now a small file holding a prompt, a list of allowed tools and a step limit. The same loop code runs all of them.</p>
+    <div class="flow">
+      <div><b>1. Seed</b>12 invented leads, 6 replies, 5 past emails for voice</div>
+      <div><b>2. Build jobs</b>Code makes 13 jobs: 6 replies to label, 3 first emails, 3 follow-ups, 1 report</div>
+      <div class="opt"><b>3. Route</b>Optional classifier reads the job text and picks a harness</div>
+      <div><b>4. Loop</b>ox runs the job on Claude with only that harness's tools</div>
+      <div><b>5. Apply</b>Code, not the model, turns a reply label into a lead update</div>
+      <div><b>6. Check</b>A script marks each job solved or not and logs tokens, steps and time</div>
+    </div>
+    <p class="note">The outreach world is a folder of files. No real inbox is read and no real email can be sent. The send tool refuses any draft that has not been approved, and nothing in this build approves drafts.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Harness</th><th>Job</th><th class="n">Tools</th><th class="n">Step limit</th><th class="n">Prompt, characters</th></tr></thead>
+        <tbody>
+          <tr><td>General outreach</td><td>All four jobs</td><td class="n">9</td><td class="n">20</td><td class="n">1,932</td></tr>
+          <tr><td>Triage</td><td>Label one reply</td><td class="n">0</td><td class="n">2</td><td class="n">496</td></tr>
+          <tr><td>First touch</td><td>Draft the first email to a new lead</td><td class="n">4</td><td class="n">8</td><td class="n">576</td></tr>
+          <tr><td>Follow-up</td><td>Draft a follow-up to a silent lead</td><td class="n">3</td><td class="n">6</td><td class="n">682</td></tr>
+          <tr><td>Report</td><td>Write the hot-lead report</td><td class="n">3</td><td class="n">8</td><td class="n">405</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>The five setups compared</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Setup</th><th>Loop</th><th>Prompt and tools</th></tr></thead>
+        <tbody>
+          <tr><td><span class="tag">A</span></td><td>ox</td><td>General outreach harness, all 9 tools</td></tr>
+          <tr><td><span class="tag">B</span></td><td>ox</td><td>Small harness, with the job type given by the runner. Not possible in real use; it shows the best a small harness can do.</td></tr>
+          <tr><td><span class="tag">C</span></td><td>ox</td><td>Small harness chosen by the classifier. This is the real system.</td></tr>
+          <tr><td><span class="tag cc">N</span></td><td>Claude Code</td><td>Claude Code's loop with only the general outreach prompt and the 9 outreach tools</td></tr>
+          <tr><td><span class="tag cc">X</span></td><td>Claude Code</td><td>Claude Code as it ships: its default prompt and built-in tools, with the outreach prompt and tools added</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">All five used the same model, the same 13 jobs, the same tool code and the same checks.</p>
+  </section>
+
+  <section>
+    <h2>First results, 8 December, one run each</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Setup</th><th class="n">Solved</th><th class="n">Tokens per solved job</th><th class="n">Uncached input per solved job</th><th class="n">Median steps</th><th class="n">Median seconds</th><th class="n">Median API seconds</th></tr></thead>
+        <tbody>
+          <tr><td><span class="tag">A</span> General</td><td class="n">12 / 13</td><td class="n">7,860</td><td class="n">3,039</td><td class="n">2</td><td class="n">5.1</td><td class="n">2.4</td></tr>
+          <tr><td><span class="tag">B</span> Small, type given</td><td class="n best">13 / 13</td><td class="n best">4,980</td><td class="n">3,181</td><td class="n">2</td><td class="n">6.6</td><td class="n">3.7</td></tr>
+          <tr><td><span class="tag">C</span> Small, classifier</td><td class="n worst">11 / 13</td><td class="n">6,918</td><td class="n worst">4,813</td><td class="n">2</td><td class="n worst">10.1</td><td class="n worst">5.3</td></tr>
+          <tr><td><span class="tag cc">N</span> Claude Code, lean</td><td class="n">12 / 13</td><td class="n">9,722</td><td class="n best">2,424</td><td class="n">2</td><td class="n best">3.6</td><td class="n best">2.2</td></tr>
+          <tr><td><span class="tag cc">X</span> Claude Code, default</td><td class="n best">13 / 13</td><td class="n worst">80,268</td><td class="n">4,340</td><td class="n">3</td><td class="n">4.6</td><td class="n">3.1</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Tokens per solved job counts every input and output token the setup used, classifier included, divided by jobs solved. Uncached input is the part of the input the provider had not seen before; cached input is billed at a discount. Seconds are wall time; API seconds leave out process start-up.</p>
+
+    <div class="chart">
+      <h3>Tokens per solved job, all tokens</h3>
+      <div class="bar"><span class="tag">A</span><div class="track"><div class="fill" style="width:9.8%"></div></div><span class="v">7,860</span></div>
+      <div class="bar"><span class="tag">B</span><div class="track"><div class="fill" style="width:6.2%"></div></div><span class="v">4,980</span></div>
+      <div class="bar"><span class="tag">C</span><div class="track"><div class="fill" style="width:8.6%"></div></div><span class="v">6,918</span></div>
+      <div class="bar"><span class="tag cc">N</span><div class="track"><div class="fill cc" style="width:12.1%"></div></div><span class="v">9,722</span></div>
+      <div class="bar"><span class="tag cc">X</span><div class="track"><div class="fill cc" style="width:100%"></div></div><span class="v">80,268</span></div>
+      <div class="legend"><span><i></i>ox loop</span><span><i class="cc"></i>Claude Code loop</span></div>
+      <p class="note">Setup X resends Claude Code's large default prompt and tool list on every step. About 95% of its input was served from cache.</p>
+    </div>
+    <div class="grid2">
+      <div class="chart">
+        <h3>Uncached input per solved job</h3>
+        <div class="bar"><span class="tag">A</span><div class="track"><div class="fill" style="width:63.1%"></div></div><span class="v">3,039</span></div>
+        <div class="bar"><span class="tag">B</span><div class="track"><div class="fill" style="width:66.1%"></div></div><span class="v">3,181</span></div>
+        <div class="bar"><span class="tag">C</span><div class="track"><div class="fill" style="width:100%"></div></div><span class="v">4,813</span></div>
+        <div class="bar"><span class="tag cc">N</span><div class="track"><div class="fill cc" style="width:50.4%"></div></div><span class="v">2,424</span></div>
+        <div class="bar"><span class="tag cc">X</span><div class="track"><div class="fill cc" style="width:90.2%"></div></div><span class="v">4,340</span></div>
+      </div>
+      <div class="chart">
+        <h3>Median seconds per job</h3>
+        <div class="bar"><span class="tag">A</span><div class="track"><div class="fill" style="width:50.5%"></div></div><span class="v">5.1</span></div>
+        <div class="bar"><span class="tag">B</span><div class="track"><div class="fill" style="width:65.3%"></div></div><span class="v">6.6</span></div>
+        <div class="bar"><span class="tag">C</span><div class="track"><div class="fill" style="width:100%"></div></div><span class="v">10.1</span></div>
+        <div class="bar"><span class="tag cc">N</span><div class="track"><div class="fill cc" style="width:35.6%"></div></div><span class="v">3.6</span></div>
+        <div class="bar"><span class="tag cc">X</span><div class="track"><div class="fill cc" style="width:45.5%"></div></div><span class="v">4.6</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Where the small harnesses saved tokens</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Job type</th><th class="n">Jobs</th><th class="n">A solved</th><th class="n">B solved</th><th class="n">A tokens per solved</th><th class="n">B tokens per solved</th></tr></thead>
+        <tbody>
+          <tr><td>Label a reply</td><td class="n">6</td><td class="n">6</td><td class="n">6</td><td class="n">2,528</td><td class="n best">1,141</td></tr>
+          <tr><td>First email</td><td class="n">3</td><td class="n">2</td><td class="n">3</td><td class="n">19,892</td><td class="n best">9,928</td></tr>
+          <tr><td>Follow-up</td><td class="n">3</td><td class="n">3</td><td class="n">3</td><td class="n">10,372</td><td class="n best">7,013</td></tr>
+          <tr><td>Hot-lead report</td><td class="n">1</td><td class="n">1</td><td class="n">1</td><td class="n">8,252</td><td class="n best">7,073</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The clearest gain is labelling replies: a harness with no tools and a short prompt used fewer than half the tokens. The first-email figure for A is inflated because it solved 2 of 3, and one job decides that.</p>
+    <p>The general harness reuses one long prompt across all 13 jobs, so the provider caches it well. Four different small prompts each cache less. That is why total tokens fell 37% while uncached input did not fall at all.</p>
+  </section>
+
+  <section>
+    <h2>Against other harnesses</h2>
+    <h3>Measured here, same jobs and model</h3>
+    <ul>
+      <li><b>Claude Code as it ships (X)</b> solved all 13 jobs and used 16 times the total tokens of the small harnesses per solved job. Its uncached input was 4,340 per solved job, close to the others, so the cost gap is much smaller than 16 times.</li>
+      <li><b>Claude Code's loop with a lean prompt (N)</b> was the fastest at 3.6 seconds per job and had the lowest uncached input. It uses the provider's own tool-calling format and keeps one process for the whole job.</li>
+      <li><b>ox loses time on start-up.</b> In setup A the median job took 5.1 seconds, of which 2.4 were the model. The rest is mostly starting <code>claude</code> again for each step.</li>
+    </ul>
+    <h3>Published figures, different tasks</h3>
+    <p class="note">These come from public reports collected on 26 November. They were measured on coding benchmarks with other models, mostly by the vendor of one of the harnesses, so they cannot be set beside the table above. They show the size of gap that harness choice alone has produced elsewhere.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Comparison</th><th>Reported result</th></tr></thead>
+        <tbody>
+          <tr><td>Same model across harnesses (Strands, 94,000 trials)</td><td>Token use varied about 2 times with little change in accuracy</td></tr>
+          <tr><td>Pi against others (Harness-Bench, reported by Pydantic)</td><td>Pi cheapest at $6.47 per run; Codex CLI $21.05 against Pax $9.21 on the same model</td></tr>
+          <tr><td>Claude Code against a single-tool harness (Terminal-Bench 4.0, one post on X)</td><td>64.85% at $14.30 per task against 71.2% at $12.19</td></tr>
+          <tr><td>Vercel removing 80% of an agent's tools</td><td>Success 80% to 100%, time 724 to 141 seconds</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>How it was tested</h2>
+    <ul>
+      <li>One agent wrote the code. A separate agent, given only the spec and the branch, tested it and changed nothing.</li>
+      <li>162 automated tests pass: 52 in ox and 110 in the outreach code. The 23 tests that existed before are unchanged.</li>
+      <li>All 11 acceptance criteria in the spec passed, including: a hidden tool cannot run, the step limit returns a result, and the send and draft tools refuse do-not-contact and hot leads in code.</li>
+      <li>The live run wrote 65 rows, 13 per setup, in about 8 minutes. The tester recomputed the table above from the raw rows and it matched.</li>
+    </ul>
+    <h3>One draft from the run, setup B</h3>
+    <blockquote>Hi Priya,
+
+Northwind Dental's site says new-patient calls are returned the next business day, and the line goes to voicemail at lunch and after 5 pm. A new patient who rings in those gaps often tries the next practice.
+
+CallSub is an AI phone agent that picks up those calls, answers the usual questions and books the visit. Your receptionists keep the calls that need a person.
+
+Worth a 15 minute look next week?
+
+Sam
+CallSub</blockquote>
+    <p class="note">Priya and Northwind Dental are invented test data.</p>
+  </section>
+
+  <section>
+    <h2>Limits of this result</h2>
+    <div class="caution">
+      <h3>Do not quote a winner from the 8 December run</h3>
+      <p>In that run each setup ran once. Setups differ by one or two solved jobs out of 13, which a second run could reverse. The 12 December comparison ran three cycles per setup for B, N and F; that is stronger, but still a small sample.</p>
+    </div>
+    <ul>
+      <li><b>The checks are strict and shallow.</b> One draft failed only because it said "Brightside" and not "Brightside Plumbing". One draft passed although it claimed "I rang Northwind Dental at lunchtime", which never happened. All five reports passed while saying one lead's request was "not recorded", although her reply asked for a call on Thursday or Friday.</li>
+      <li><b>Different tool-call formats.</b> Setups A to C use a JSON text format that ox asks the model to write. N and X use the provider's native format. Part of the gap between A and N is that difference.</li>
+      <li><b>One small model.</b> Haiku only. A larger model, or DeepSeek through a paid API, may behave differently.</li>
+      <li><b>One author.</b> The jobs, the checks and the harness prompts were written together.</li>
+      <li><b>A simulated world.</b> Twelve tidy leads are easier than a real inbox.</li>
+      <li><b>Speed depends on this PC.</b> Times include starting <code>claude</code> on a machine that was often short of memory.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Not built yet</h2>
+    <ul>
+      <li>A live test of the self-learning loop. It is built and passes its offline tests, but its live run on Claude was stopped for low memory and has not been rerun.</li>
+      <li>Repeated runs for setups A, C and X, and the decision rule applied formally.</li>
+      <li>Real Gmail, real leads and an approval step for sending.</li>
+      <li>A run on a paid API such as DeepSeek.</li>
+    </ul>
+  </section>
+</div>

@@ -1,0 +1,160 @@
+<title>Always-On Harness Loop</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap">
+<style>
+/* Layout: one sheet of paper. Pencil only, in every theme: title, the drawing, three figures, a margin note. */
+:root {
+  --desk: #DAD6CC; --paper: #F6F3EA; --pencil: #3B3B3D; --light: #77767A; --shade: #B4B1AA; --edge: #C9C4B6;
+  --hand: "Patrick Hand", "Segoe Print", "Comic Sans MS", cursive;
+  color-scheme: light;
+}
+body { background: var(--desk); color: var(--pencil); font-family: var(--hand); font-size: 19px; line-height: 1.4; }
+.page { max-width: 1280px; margin: 0 auto; padding-block: 28px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.sheet { background-color: var(--paper);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.35 0 0 0 0 0.33 0 0 0 0 0.28 0 0 0 0.11 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E");
+  border: 1px solid var(--edge); box-shadow: 0 2px 10px rgba(60, 55, 40, .18);
+  padding: clamp(18px, 3.5vw, 44px); display: flex; flex-direction: column; gap: 22px; }
+h1 { font-weight: 400; font-size: clamp(36px, 5.2vw, 58px); line-height: 1; margin: 0 0 8px; text-wrap: balance; }
+.lead { margin: 0; max-width: 62ch; color: var(--light); font-size: 21px; }
+figure { margin: 0; }
+.board { overflow-x: auto; }
+.board svg { display: block; width: 100%; min-width: 860px; height: auto; font-family: var(--hand); }
+.board text { fill: var(--pencil); }
+.board text.sub { fill: var(--light); }
+.ink { color: var(--pencil); } .faint { color: var(--light); } .shade { color: var(--shade); }
+figcaption { font-size: 18px; color: var(--light); margin-top: 6px; max-width: 76ch; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px; }
+.stat b { display: block; font-weight: 400; font-size: 30px; line-height: 1.15; }
+.stat span { color: var(--light); font-size: 19px; }
+.note { margin: 0; font-size: 18px; color: var(--light); max-width: 80ch; }
+</style>
+
+<div class="page"><div class="sheet">
+  <header>
+    <h1>The harness as an always-on agent</h1>
+    <p class="lead">The same loop, recast in the shape of Meta's Muse and OpenAI's dots: the agent lives on its own cloud computer, wakes itself on a schedule, and a separate gate decides what may leave. A design sketch, not built yet.</p>
+  </header>
+
+  <figure>
+    <div class="board">
+      <svg id="board" viewBox="0 60 1210 710" role="img" aria-label="You or a schedule give the agent a goal. A router picks one of four skills, the same agent loop runs it on the agent's own cloud computer, and a permission gate outside that computer allows, asks or denies each outside action. Results and your feedback feed a judge, a reviser and a keep test, and a kept lesson becomes memory.">
+        <defs>
+          <filter id="graphite" x="-2%" y="-2%" width="104%" height="104%">
+            <feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="4" result="n"/>
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="2.2"/>
+          </filter>
+        </defs>
+      </svg>
+    </div>
+    <figcaption>The permission gate sits outside the agent's computer on purpose: the agent cannot talk its way past a checker it does not run. Learning still changes lessons only, never the tools or the gate.</figcaption>
+  </figure>
+
+  <section class="stats">
+    <div class="stat"><b>Classifier → Router</b><span>picks a skill for a goal from you or from the schedule</span></div>
+    <div class="stat"><b>Check → Permission gate</b><span>allow, ask or deny, decided outside the agent</span></div>
+    <div class="stat"><b>Lessons → Memory</b><span>kept only if it tests better, and you can read and edit it</span></div>
+  </section>
+  <p class="note">Nothing on this page is built or measured. The shape follows public descriptions of Muse (a dedicated VM, with a separate Sentinel agent approving outside actions) and dots (own cloud computer, Custom Rules that act, ask or hand back).</p>
+</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/roughjs@4.6.6/bundled/rough.js"></script>
+<script>
+(function () {
+  var NS = "http://www.w3.org/2000/svg";
+  var svg = document.getElementById("board");
+  var rc = window.rough ? window.rough.svg(svg) : null;
+  var seed = 11;
+
+  function el(name, attrs, cls) {
+    var n = document.createElementNS(NS, name);
+    for (var k in attrs) n.setAttribute(k, attrs[k]);
+    if (cls) n.setAttribute("class", cls);
+    return n;
+  }
+  function add(node, cls) { node.setAttribute("class", cls); node.setAttribute("filter", "url(#graphite)"); svg.appendChild(node); return node; }
+
+  // A pencil box with a title and an optional second line. shaded = light pencil hatching inside.
+  function box(x, y, w, h, title, sub, opt) {
+    opt = opt || {};
+    if (rc) {
+      if (opt.shaded) add(rc.rectangle(x + 3, y + 3, w - 6, h - 6, { fill: "currentColor", fillStyle: "hachure", hachureAngle: -41, hachureGap: 7, fillWeight: 0.7, stroke: "none", roughness: 1.6, seed: ++seed }), "shade");
+      add(rc.rectangle(x, y, w, h, { stroke: "currentColor", strokeWidth: 1.5, roughness: 1.9, bowing: 1.4, seed: ++seed, strokeLineDash: opt.dashed ? [9, 7] : undefined }), opt.dashed ? "faint" : "ink");
+    } else {
+      add(el("rect", { x: x, y: y, width: w, height: h, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }), "ink");
+    }
+    var cx = x + w / 2, cy = y + h / 2;
+    text(cx, sub ? cy - 4 : cy + 8, title, 24, "middle");
+    if (sub) text(cx, cy + 20, sub, 18, "middle", "sub");
+  }
+  function text(x, y, str, size, anchor, cls) {
+    var t = el("text", { x: x, y: y, "font-size": size, "text-anchor": anchor || "start" }, cls);
+    if (/^(Triage|First touch|Follow-up|Report)$|tools · \d steps/.test(str)) { t.setAttribute("paint-order", "stroke"); t.setAttribute("stroke", "#F6F3EA"); t.setAttribute("stroke-width", 5); }
+    t.textContent = str;
+    svg.appendChild(t);
+  }
+  // A pencil polyline with an open arrowhead on its last segment.
+  function arrow(pts, heavy) {
+    var a = pts[pts.length - 2], b = pts[pts.length - 1];
+    var ang = Math.atan2(b[1] - a[1], b[0] - a[0]), L = 15, s = 0.45;
+    var h1 = [b[0] - L * Math.cos(ang - s), b[1] - L * Math.sin(ang - s)];
+    var h2 = [b[0] - L * Math.cos(ang + s), b[1] - L * Math.sin(ang + s)];
+    if (rc) {
+      var o = { stroke: "currentColor", strokeWidth: heavy ? 2.4 : 1.4, roughness: 1.5, bowing: 1.2, seed: ++seed };
+      add(rc.linearPath(pts, o), "ink");
+      add(rc.line(b[0], b[1], h1[0], h1[1], o), "ink");
+      add(rc.line(b[0], b[1], h2[0], h2[1], o), "ink");
+    } else {
+      var d = pts.map(function (p, i) { return (i ? "L" : "M") + p[0] + " " + p[1]; }).join(" ");
+      add(el("path", { d: d + " M" + h1[0] + " " + h1[1] + " L" + b[0] + " " + b[1] + " L" + h2[0] + " " + h2[1], fill: "none", stroke: "currentColor", "stroke-width": 1.5 }), "ink");
+    }
+  }
+
+  // Two dashed outlines, drawn first: the agent's own computer, and the learning loop.
+  if (rc) {
+    add(rc.rectangle(190, 105, 800, 400, { stroke: "currentColor", strokeWidth: 1.1, roughness: 1.6, strokeLineDash: [9, 7], seed: ++seed }), "faint");
+    add(rc.rectangle(100, 580, 1095, 175, { stroke: "currentColor", strokeWidth: 1.1, roughness: 1.6, strokeLineDash: [5, 9], seed: ++seed }), "faint");
+  }
+  text(210, 133, "Its own cloud computer · always on, keeps working while you are away", 20, "start", "sub");
+  text(650, 612, "Learning loop · runs on past work only", 20, "middle", "sub");
+
+  box(20, 225, 140, 74, "You", "goal, in chat");
+  arrow([[160, 266], [206, 314]]);
+  box(20, 362, 140, 74, "Schedule", "wakes itself");
+  arrow([[160, 396], [206, 348]]);
+  box(210, 290, 200, 80, "Router", "picks a skill");
+
+  text(480, 162, "Skills (small harnesses)", 20, "start", "sub");
+  var hs = [["Triage", "0 tools · 2 steps", 170], ["First touch", "4 tools · 8 steps", 250], ["Follow-up", "3 tools · 6 steps", 330], ["Report", "3 tools · 8 steps", 410]];
+  hs.forEach(function (h) {
+    box(480, h[2], 260, 64, h[0], h[1], { shaded: true });
+    arrow([[412, 330], [476, h[2] + 32]]);
+    arrow([[742, h[2] + 32], [816, 322 + (h[2] - 290) / 10]]);
+  });
+
+  box(820, 290, 150, 80, "Agent loop", "same code for all");
+  arrow([[970, 330], [1026, 330]]);
+  box(1030, 290, 165, 80, "Permission gate", "allow · ask · deny");
+
+  box(1030, 120, 165, 74, "Apps and email", "the outside world");
+  arrow([[1112, 288], [1112, 198]]);
+  text(1124, 248, "allow", 18, "start", "sub");
+  text(1146, 402, "ask = you OK it", 18, "end", "sub");
+
+  arrow([[1160, 372], [1160, 646]]);
+  text(1146, 520, "results +", 18, "end", "sub");
+  text(1146, 542, "your feedback", 18, "end", "sub");
+
+  box(1010, 650, 170, 80, "Run logs", "worst runs picked");
+  arrow([[1008, 690], [964, 690]]);
+  box(780, 650, 180, 80, "Judge", "scores the work");
+  arrow([[778, 690], [734, 690]]);
+  box(530, 650, 200, 80, "Reviser", "proposes 1 lesson");
+  arrow([[528, 690], [484, 690]]);
+  box(130, 650, 350, 80, "Keep test", "keep only if measurably better");
+
+  // The one heavier line: a kept lesson becomes memory inside a skill.
+  arrow([[305, 648], [305, 540], [610, 540], [610, 478]], true);
+  text(320, 566, "kept lesson = memory you can read and edit", 19, "start");
+})();
+</script>

@@ -6,14 +6,14 @@ with Bun. No dependencies to install.
 ## Run
 
 ```
-bun C:\Users\rajac\OneDrive\desktop\python\raja_per\ox-ts\src\main.ts help
+bun ox-ts/src/main.ts help
 ```
 
 Run it from the folder you want it to work in.
 
 ## Connect a model
 
-Create `C:\Users\rajac\.ox\settings.json`:
+Create `~/.ox/settings.json`:
 
 ```json
 {
@@ -50,7 +50,7 @@ exits 1.
 reached: `http` (the default) for any OpenAI-compatible endpoint, or `claude` to run
 the `claude` command once per step with its own tools switched off. `ox` stays the loop.
 
-Put how you like to learn in `C:\Users\rajac\.ox\learner.md`; `ox learn` adds it to
+Put how you like to learn in `~/.ox/learner.md`; `ox learn` adds it to
 every lesson request.
 
 ## How it keeps cost down
