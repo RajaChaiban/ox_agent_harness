@@ -14,7 +14,6 @@ read and no real email can be sent; send rules are enforced in code, not in the 
 |---|---|
 | `ox-ts/` | The loop: harness files, pluggable model engines, tools, append-only session log. See `ox-ts/README.md`. |
 | `selflearning/` | The outreach world, its 9 tools, the harnesses, the benchmark runner, the learning loop and the specs. See `selflearning/README.md` and `selflearning/OVERVIEW.md`. |
-| `selflearning/results.html` | The write-up of the measured runs, as a page. |
 
 ## Results so far (Haiku, 3 cycles of 13 jobs per setup)
 

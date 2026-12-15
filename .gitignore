@@ -4,3 +4,6 @@ target/
 .claude/worktrees/
 selflearning/results/
 *.log
+
+# Local-only write-up of results
+selflearning/results.html
