@@ -1,0 +1,206 @@
+<title>Small Harness Loop</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one poster column, 1080 wide. Diagram first, then three figures, then the per-job chart, then limits. */
+:root {
+  --bg: #F3F5F2; --surface: #FFFFFF; --ink: #16221E; --muted: #55635D; --line: #D3DAD5;
+  --small: #00866F; --general: #B86E14; --small-soft: #DDEEEA; --general-soft: #F4E6D2;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #111917; --surface: #18221F; --ink: #E6ECE8; --muted: #9BA9A3; --line: #2C3934;
+  --small: #22998A; --general: #BF8226; --small-soft: #17352F; --general-soft: #3A2C17; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #111917; --surface: #18221F; --ink: #E6ECE8; --muted: #9BA9A3; --line: #2C3934;
+  --small: #22998A; --general: #BF8226; --small-soft: #17352F; --general-soft: #3A2C17; color-scheme: dark }
+
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 16px; line-height: 1.5; }
+.poster { max-width: 1080px; margin: 0 auto; padding-block: 40px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 32px; }
+.kicker { font-family: var(--mono); font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+h1 { font-family: var(--display); font-weight: 700; font-size: clamp(32px, 5.4vw, 56px); line-height: 1.05; margin: 10px 0 14px; text-wrap: balance; letter-spacing: -.015em; }
+h2 { font-family: var(--display); font-weight: 600; font-size: 22px; margin: 0 0 12px; text-wrap: balance; }
+.lead { font-size: 19px; max-width: 62ch; margin: 0; color: var(--ink); }
+p { margin: 0; }
+
+figure { margin: 0; }
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.scroll svg { display: block; width: 100%; min-width: 760px; height: auto; color: var(--ink); font-family: var(--body); }
+figcaption { font-size: 14px; color: var(--muted); margin-top: 10px; max-width: 80ch; }
+.box { fill: var(--surface); stroke: var(--ink); stroke-width: 1.5; }
+.box-small { fill: var(--small-soft); stroke: var(--small); stroke-width: 1.5; }
+.box-general { fill: var(--general-soft); stroke: var(--general); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.frame { fill: none; stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 5; }
+.wire { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.t { fill: currentColor; font-size: 15px; font-weight: 600; }
+.s { fill: var(--muted); font-size: 12px; }
+.lab { fill: var(--muted); font-size: 11.5px; font-family: var(--mono); }
+.cap { fill: var(--muted); font-size: 11px; font-family: var(--mono); letter-spacing: .08em; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 24px; border-top: 2px solid var(--ink); padding-top: 20px; }
+.stat .num { font-family: var(--display); font-weight: 700; font-size: 40px; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat .num span { color: var(--muted); font-weight: 500; font-size: 26px; }
+.stat p { color: var(--muted); font-size: 15px; margin-top: 6px; max-width: 30ch; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 14px; color: var(--muted); margin-bottom: 14px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.rows { display: flex; flex-direction: column; gap: 14px; }
+.row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; align-items: center; }
+.row .name { font-size: 15px; font-weight: 500; }
+.row .name small { display: block; color: var(--muted); font-weight: 400; font-size: 12.5px; }
+.pair { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bar { display: flex; align-items: center; gap: 8px; }
+.bar b { display: block; height: 14px; border-radius: 0 4px 4px 0; min-width: 2px; }
+.bar .g { background: var(--general); } .bar .m { background: var(--small); }
+.bar span { font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.note { font-size: 14px; color: var(--muted); margin-top: 12px; max-width: 80ch; }
+
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 32px; }
+.cols > div { min-width: 0; }
+ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 15.5px; }
+li b { font-weight: 600; }
+footer { border-top: 1px solid var(--line); padding-top: 14px; font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+@media (max-width: 520px) { .row { grid-template-columns: 1fr; gap: 4px; } .stat .num { font-size: 34px; } }
+</style>
+
+<div class="poster">
+  <header>
+    <span class="kicker">ox harness experiment · measured 8 Dec 2026</span>
+    <h1>One loop, four small harnesses</h1>
+    <p class="lead">Each job is routed to a harness that carries only the prompt and tools that job needs. A learning loop then proposes edits to each harness from its own run logs, and keeps an edit only when the numbers improve.</p>
+  </header>
+
+  <figure>
+    <div class="scroll">
+      <svg viewBox="0 0 1000 490" role="img" aria-label="A job is routed by a classifier to one of four small harnesses, run by the same loop, and checked by a script. Run logs feed a judge and a reviser, and a gate keeps a proposed lesson only if it measurably improves the harness.">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+        </defs>
+
+        <rect class="box-general" x="20" y="28" width="330" height="56" rx="4"/>
+        <text class="t" x="36" y="52">Before: one general harness</text>
+        <text class="s" x="36" y="71">9 tools and a 20-step limit for every job</text>
+
+        <rect class="box" x="20" y="150" width="130" height="70" rx="4"/>
+        <text class="t" x="85" y="181" text-anchor="middle">Job</text>
+        <text class="s" x="85" y="200" text-anchor="middle">reply, email, report</text>
+
+        <rect class="box" x="200" y="150" width="150" height="70" rx="4"/>
+        <text class="t" x="275" y="181" text-anchor="middle">Classifier</text>
+        <text class="s" x="275" y="200" text-anchor="middle">one call, no tools</text>
+
+        <rect class="box-small" x="410" y="60" width="220" height="52" rx="4"/>
+        <text class="t" x="424" y="82">Triage</text><text class="s" x="424" y="100">0 tools · 2 steps</text>
+        <rect class="box-small" x="410" y="124" width="220" height="52" rx="4"/>
+        <text class="t" x="424" y="146">First touch</text><text class="s" x="424" y="164">4 tools · 8 steps</text>
+        <rect class="box-small" x="410" y="188" width="220" height="52" rx="4"/>
+        <text class="t" x="424" y="210">Follow-up</text><text class="s" x="424" y="228">3 tools · 6 steps</text>
+        <rect class="box-small" x="410" y="252" width="220" height="52" rx="4"/>
+        <text class="t" x="424" y="274">Report</text><text class="s" x="424" y="292">3 tools · 8 steps</text>
+        <text class="cap" x="410" y="48">SMALL HARNESSES</text>
+
+        <rect class="box" x="690" y="150" width="130" height="70" rx="4"/>
+        <text class="t" x="755" y="181" text-anchor="middle">ox loop</text>
+        <text class="s" x="755" y="200" text-anchor="middle">same code for all</text>
+
+        <rect class="box" x="860" y="150" width="120" height="70" rx="4"/>
+        <text class="t" x="920" y="181" text-anchor="middle">Check</text>
+        <text class="s" x="920" y="200" text-anchor="middle">script: solved?</text>
+
+        <path class="wire" d="M150 185 H198" marker-end="url(#arr)"/>
+        <path class="wire" d="M350 185 C380 185 380 86 408 86" marker-end="url(#arr)"/>
+        <path class="wire" d="M350 185 C380 185 380 150 408 150" marker-end="url(#arr)"/>
+        <path class="wire" d="M350 185 C380 185 380 214 408 214" marker-end="url(#arr)"/>
+        <path class="wire" d="M350 185 C380 185 380 278 408 278" marker-end="url(#arr)"/>
+        <text class="lab" x="350" y="140" text-anchor="end">picks one</text>
+        <path class="wire" d="M630 86 C662 86 660 175 688 177"/>
+        <path class="wire" d="M630 150 C660 150 660 181 688 182"/>
+        <path class="wire" d="M630 214 C660 214 660 189 688 188"/>
+        <path class="wire" d="M630 278 C662 278 660 195 688 193"/>
+        <path class="wire" d="M676 185 H688" marker-end="url(#arr)"/>
+        <path class="wire" d="M820 185 H858" marker-end="url(#arr)"/>
+
+        <path class="wire" d="M920 220 V394" marker-end="url(#arr)"/>
+        <text class="lab" x="908" y="300" text-anchor="end">tokens · steps · solved</text>
+
+        <rect class="frame" x="115" y="360" width="875" height="112" rx="4"/>
+        <text class="cap" x="410" y="381">LEARNING LOOP · TRAINING LEADS ONLY</text>
+
+        <rect class="box" x="820" y="396" width="160" height="60" rx="4"/>
+        <text class="t" x="900" y="422" text-anchor="middle">Run logs</text>
+        <text class="s" x="900" y="441" text-anchor="middle">worst runs picked</text>
+
+        <rect class="box" x="610" y="396" width="170" height="60" rx="4"/>
+        <text class="t" x="695" y="422" text-anchor="middle">Judge</text>
+        <text class="s" x="695" y="441" text-anchor="middle">stronger model scores</text>
+
+        <rect class="box" x="400" y="396" width="170" height="60" rx="4"/>
+        <text class="t" x="485" y="422" text-anchor="middle">Reviser</text>
+        <text class="s" x="485" y="441" text-anchor="middle">proposes one lesson</text>
+
+        <rect class="box" x="130" y="396" width="230" height="60" rx="4"/>
+        <text class="t" x="245" y="422" text-anchor="middle">Gate</text>
+        <text class="s" x="245" y="441" text-anchor="middle">keep only if measurably better</text>
+
+        <path class="wire" d="M820 426 H782" marker-end="url(#arr)"/>
+        <path class="wire" d="M610 426 H572" marker-end="url(#arr)"/>
+        <path class="wire" d="M400 426 H362" marker-end="url(#arr)"/>
+        <path class="wire" d="M245 396 V336 H520 V306" marker-end="url(#arr)"/>
+        <text class="lab" x="257" y="328">kept lesson = next version</text>
+      </svg>
+    </div>
+    <figcaption>The reviser may only add, replace or remove a lesson of at most 40 words. The prompt, the tool list and the step limit never change, so learning cannot give a harness more access.</figcaption>
+  </figure>
+
+  <section class="stats">
+    <div class="stat"><div class="num">9 <span>→</span> 0–4</div><p>tools the model is shown per job</p></div>
+    <div class="stat"><div class="num">7,860 <span>→</span> 4,980</div><p>total tokens per solved job, 37% fewer</p></div>
+    <div class="stat"><div class="num">12 <span>→</span> 13 <span>of 13</span></div><p>jobs solved, general against small</p></div>
+  </section>
+
+  <section>
+    <h2>Total tokens per solved job, by job type</h2>
+    <div class="legend"><span><i style="background:var(--general)"></i>General harness</span><span><i style="background:var(--small)"></i>Small harness, job type given</span></div>
+    <div class="rows">
+      <div class="row"><div class="name">Label a reply<small>6 jobs</small></div><div class="pair">
+        <div class="bar" title="General: 2,528 tokens per solved job"><b class="g" style="width:12.7%"></b><span>2,528</span></div>
+        <div class="bar" title="Small: 1,141 tokens per solved job"><b class="m" style="width:5.7%"></b><span>1,141</span></div></div></div>
+      <div class="row"><div class="name">First email<small>3 jobs</small></div><div class="pair">
+        <div class="bar" title="General: 19,892 tokens per solved job, 2 of 3 solved"><b class="g" style="width:82%"></b><span>19,892</span></div>
+        <div class="bar" title="Small: 9,928 tokens per solved job, 3 of 3 solved"><b class="m" style="width:40.9%"></b><span>9,928</span></div></div></div>
+      <div class="row"><div class="name">Follow-up<small>3 jobs</small></div><div class="pair">
+        <div class="bar" title="General: 10,372 tokens per solved job"><b class="g" style="width:42.8%"></b><span>10,372</span></div>
+        <div class="bar" title="Small: 7,013 tokens per solved job"><b class="m" style="width:28.9%"></b><span>7,013</span></div></div></div>
+      <div class="row"><div class="name">Hot-lead report<small>1 job</small></div><div class="pair">
+        <div class="bar" title="General: 8,252 tokens per solved job"><b class="g" style="width:34%"></b><span>8,252</span></div>
+        <div class="bar" title="Small: 7,073 tokens per solved job"><b class="m" style="width:29.2%"></b><span>7,073</span></div></div></div>
+    </div>
+    <p class="note">The general harness solved 2 of 3 first emails, which inflates its figure for that row. Every other row was solved in full by both.</p>
+  </section>
+
+  <section class="cols">
+    <div>
+      <h2>What the run did not show</h2>
+      <ul>
+        <li><b>Fewer tool calls.</b> The median was 2 steps per job in both setups. The saving came from a shorter prompt and fewer tool definitions.</li>
+        <li><b>Lower fresh input.</b> Uncached input per solved job was 3,039 general against 3,181 small, so the cost saving is smaller than 37%.</li>
+        <li><b>Faster jobs.</b> Median 5.1 seconds general against 6.6 small.</li>
+        <li><b>A free classifier.</b> It routed 13 of 13 correctly but used 17.8% of that setup's tokens, which took back most of the saving.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Where the learning loop stands</h2>
+      <ul>
+        <li><b>Built and tested offline</b> with scripted models.</li>
+        <li><b>One live round finished.</b> The reviser proposed a lesson for the triage harness. Tokens per solved job went from 1,219 to 1,269 with no gain in solved jobs, so the gate discarded it.</li>
+        <li><b>Not yet measured:</b> whether a learned harness beats the hand-written one on leads it has not seen.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer>One run per setup · Claude Haiku 5.5 · 13 simulated outreach jobs · no real email read or sent · a one-job difference is within noise</footer>
+</div>

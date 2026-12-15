@@ -3,7 +3,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Agent } from "./agent";
-import { loadConfig, oxDir, parseMode, type Config } from "./config";
+import { claudeChat } from "./claude-engine";
+import { claudeSession } from "./claude-session";
+import { loadConfig, oxDir, parseEngine, parseMode, type Config } from "./config";
+import { loadHarness, type Harness } from "./harness";
+import type { ChatFn } from "./llm";
 import { EventLog, formatStats, latestSessionPath, newSessionPath, readEvents, summarize, toMessages } from "./events";
 
 const VERSION = "0.1.0";
@@ -24,12 +28,17 @@ OPTIONS
   --model <id>            model to use
   --mode <m>              ask | auto | full-access   (default auto)
   --base-url <url>        any OpenAI-compatible endpoint
+  --harness <file>        JSON file with the prompt, tools and step limit to use
+  --engine <name>         http | claude | claude-session
+                          (claude runs the claude command as the model, once per step;
+                          claude-session keeps one claude process open for the whole turn)
 
 SETTINGS (environment, or ~/.ox/settings.json with the lowercase names)
   OX_API_KEY              also read: AI_GATEWAY_API_KEY, OPENAI_API_KEY
   OX_BASE_URL             default https://ai-gateway.vercel.sh/v1
   OX_MODEL                default deepseek/deepseek-v4-flash
   OX_MODE
+  OX_ENGINE               default http
 
 IN A SESSION
   /model <id>   /mode <m>   /status   /stats   /clear   /help   /exit`;
@@ -44,6 +53,8 @@ interface Args {
   model?: string;
   mode?: string;
   baseUrl?: string;
+  harness?: string;
+  engine?: string;
 }
 
 export function parseArgs(argv: string[]): Args {
@@ -62,6 +73,8 @@ export function parseArgs(argv: string[]): Args {
     else if (a === "--model") args.model = value(a, ++i);
     else if (a === "--mode") args.mode = value(a, ++i);
     else if (a === "--base-url") args.baseUrl = value(a, ++i);
+    else if (a === "--harness") args.harness = value(a, ++i);
+    else if (a === "--engine") args.engine = value(a, ++i);
     else if (a.startsWith("--")) throw new Error(`unknown option ${a}`);
     else words.push(a);
   }
@@ -110,6 +123,7 @@ function printStatus(cfg: Config, cwd: string, asJson: boolean): void {
         base_url: cfg.baseUrl,
         model: cfg.model,
         mode: cfg.mode,
+        engine: cfg.engine ?? "http",
         api_key: cfg.keySource,
         saved_session: Boolean(saved),
       }),
@@ -121,6 +135,7 @@ function printStatus(cfg: Config, cwd: string, asJson: boolean): void {
   console.log(`endpoint       ${cfg.baseUrl}`);
   console.log(`model          ${cfg.model}`);
   console.log(`mode           ${cfg.mode}`);
+  console.log(`engine         ${cfg.engine ?? "http"}`);
   console.log(`api key        ${cfg.keySource}`);
   console.log(`saved session  ${saved ? "yes (ox -c)" : "no"}`);
 }
@@ -143,22 +158,29 @@ async function readAllStdin(): Promise<string> {
 async function runOnce(agent: Agent, prompt: string, asJson: boolean): Promise<number> {
   try {
     const result = await agent.runTurn(prompt);
+    // Running out of steps is a failed request for a script, but the numbers are still reported.
+    const code = result.hitLimit ? 1 : 0;
+    const limitNote = `stopped after ${result.steps} steps without a final answer`;
     if (asJson) {
       console.log(
         JSON.stringify({
           final_output: result.text,
-          exit_code: 0,
+          exit_code: code,
+          ...(result.hitLimit ? { error: limitNote } : {}),
+          hit_limit: result.hitLimit,
           model: agent.cfg.model,
           steps: result.steps,
           usage: result.usage,
           ms: Math.round(result.ms),
+          api_ms: Math.round(result.apiMs),
           tool_calls: agent.toolLog,
         }),
       );
     } else {
+      if (result.hitLimit) process.stderr.write(`ox: ${limitNote}\n`);
       process.stderr.write(`  ${formatStats(result)}\n`);
     }
-    return 0;
+    return code;
   } catch (err) {
     const message = (err as Error).message;
     if (asJson) {
@@ -172,7 +194,13 @@ async function runOnce(agent: Agent, prompt: string, asJson: boolean): Promise<n
   }
 }
 
-async function repl(cfg: Config, cwd: string, resume: boolean): Promise<number> {
+/** The chat function for the configured engine; undefined means the built-in HTTP client. */
+function engineChat(cfg: Config): (ChatFn & { close?: () => void }) | undefined {
+  if (cfg.engine === "claude-session") return claudeSession();
+  return cfg.engine === "claude" ? claudeChat : undefined;
+}
+
+async function repl(cfg: Config, cwd: string, resume: boolean, harness?: Harness): Promise<number> {
   const lines = console[Symbol.asyncIterator]();
   const readLine = async (question: string): Promise<string | null> => {
     process.stdout.write(question);
@@ -180,8 +208,10 @@ async function repl(cfg: Config, cwd: string, resume: boolean): Promise<number> 
     return next.done ? null : String(next.value);
   };
 
+  // One engine for the whole session: with claude-session it holds the open process, closed on the way out.
+  const engine = engineChat(cfg);
   const start = (path: string, history: Record<string, unknown>[] = []) =>
-    new Agent({ cfg, cwd, log: new EventLog(path), show: true, ask: readLine, history });
+    new Agent({ cfg, cwd, log: new EventLog(path), show: true, ask: readLine, history, harness, chat: engine });
 
   let sessionPath = newSessionPath(cwd);
   let agent = start(sessionPath);
@@ -227,11 +257,13 @@ async function repl(cfg: Config, cwd: string, resume: boolean): Promise<number> 
 
     try {
       const result = await agent.runTurn(line);
+      if (result.hitLimit) process.stderr.write(`ox: stopped after ${result.steps} steps without a final answer\n`);
       process.stderr.write(`  ${formatStats(result)}\n`);
     } catch (err) {
       process.stderr.write(`ox: ${(err as Error).message}\n`);
     }
   }
+  engine?.close?.();
   return 0;
 }
 
@@ -263,6 +295,23 @@ async function main(): Promise<number> {
     }
     cfg.mode = mode;
   }
+  if (args.engine) {
+    const engine = parseEngine(args.engine);
+    if (!engine) {
+      process.stderr.write("ox: --engine must be http or claude (or claude-session)\n");
+      return 2;
+    }
+    cfg.engine = engine;
+  }
+  let harness: Harness | undefined;
+  if (args.harness) {
+    try {
+      harness = loadHarness(args.harness);
+    } catch (err) {
+      process.stderr.write(`ox: ${(err as Error).message}\n`);
+      return 2;
+    }
+  }
   const cwd = process.cwd();
 
   if (args.command === "status") {
@@ -273,7 +322,7 @@ async function main(): Promise<number> {
     printStats(cwd);
     return 0;
   }
-  if (args.command === "") return repl(cfg, cwd, args.resume);
+  if (args.command === "") return repl(cfg, cwd, args.resume, harness);
 
   // One-shot commands: ask and learn. Nobody is there to approve actions.
   let prompt = args.prompt;
@@ -296,8 +345,13 @@ async function main(): Promise<number> {
       history = toMessages(readEvents(saved));
     }
   }
-  const agent = new Agent({ cfg, cwd, log: new EventLog(sessionPath), show: !args.json, history });
-  return runOnce(agent, prompt, args.json);
+  const engine = engineChat(cfg);
+  const agent = new Agent({ cfg, cwd, log: new EventLog(sessionPath), show: !args.json, history, harness, chat: engine });
+  try {
+    return await runOnce(agent, prompt, args.json);
+  } finally {
+    engine?.close?.();
+  }
 }
 
 if (import.meta.main) {

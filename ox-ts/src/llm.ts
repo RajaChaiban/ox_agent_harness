@@ -19,7 +19,21 @@ export interface Reply {
   text: string;
   calls: ToolCall[];
   usage: Usage;
+  /** Time the provider spent on the request, when the engine reports it. */
+  apiMs?: number;
+  /** From sending the request to the first streamed text, when the engine measures it. */
+  ttftMs?: number;
+  /** Time to start a model process for this request; absent when none was started. */
+  startMs?: number;
 }
+
+/** An engine: anything that can take the conversation and the tool list and give one reply. */
+export type ChatFn = (
+  cfg: Config,
+  messages: unknown[],
+  tools: unknown,
+  onText?: (text: string) => void,
+) => Promise<Reply>;
 
 export const zeroUsage = (): Usage => ({ input: 0, output: 0, cached: 0 });
 

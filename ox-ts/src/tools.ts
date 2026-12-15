@@ -88,6 +88,15 @@ export interface ToolResult {
 
 type Args = Record<string, unknown>;
 
+/** A tool defined outside this file and handed to the agent. Its own code holds its rules. */
+export interface ExtraTool {
+  /** Same shape as an entry of TOOL_SPECS. */
+  spec: unknown;
+  /** "read" calls in one step may run together; "write" calls run in order. */
+  risk: "read" | "write";
+  run: (args: Record<string, unknown>) => Promise<ToolResult>;
+}
+
 export function isInside(cwd: string, target: string): boolean {
   const rel = relative(cwd, target);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));

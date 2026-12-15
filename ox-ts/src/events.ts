@@ -9,7 +9,7 @@ import type { Usage } from "./llm";
 export type SessionEvent =
   | { type: "message"; message: Record<string, unknown> }
   | { type: "step"; usage: Usage; ms: number }
-  | { type: "turn_end"; steps: number; usage: Usage; ms: number };
+  | { type: "turn_end"; steps: number; usage: Usage; ms: number; apiMs?: number; hitLimit?: boolean };
 
 export class EventLog {
   constructor(readonly path: string) {

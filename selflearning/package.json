@@ -1,0 +1,11 @@
+{
+  "name": "selflearning",
+  "version": "0.1.0",
+  "description": "A simulated outreach cycle for comparing ox harnesses",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "cycle": "bun bench/cycle.ts"
+  }
+}
